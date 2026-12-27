@@ -21,14 +21,18 @@ import { PHASE0_COVERAGE } from '../src/coverage.js';
  * original anti-drift guarantee (source and README can't silently diverge).
  */
 const COVERAGE_LINE_ANCHORS_EN: Record<string, string> = {
-  'claude-code: ~/.claude/CLAUDE.md, <project>/CLAUDE.md (walking up parent directories is not supported)': '<project>/CLAUDE.md',
+  'claude-code: ~/.claude/CLAUDE.md, <project>/CLAUDE.md, <project>/.claude/CLAUDE.md, <project>/CLAUDE.local.md (files in parent directories are not collected)': '<project>/CLAUDE.md',
+  'claude-code: <project>/AGENTS.md and <project>/.claude/AGENTS.md, marked as loaded only when Claude Code would read them (whether a CLAUDE.md exists in the project or above it, a direct @import or symlink, and the instructionFiles option in ~/.claude/settings.json)':
+    '<project>/.claude/AGENTS.md',
+  'claude-code: managed files in the system directory (CLAUDE.md, managed-settings.json, managed-settings.d/*.json; on macOS /Library/Application Support/ClaudeCode/)':
+    'managed-settings.d/*.json',
   'claude-code: ~/.claude/skills/*/SKILL.md and flat *.md, <project>/.claude/skills, plugin skills (only the version pointed to by installed_plugins.json)': '~/.claude/skills/*/SKILL.md',
-  'claude-code: ~/.claude/agents/*.md, plugin agents/*.md (named <plugin>:<agent>), ~/.claude/rules/*.md, <project>/.claude/rules, ~/.claude/output-styles/*.md': '~/.claude/output-styles/*.md',
-  'claude-code: settings.json#hooks (with array position), plugin hooks.json / .mcp.json': 'settings.json#hooks',
+  'claude-code: ~/.claude/agents/*.md, plugin agents/*.md (named <plugin>:<agent>), plugin workflows/*.js (named <plugin>:<meta.name>), ~/.claude/rules/**/*.md, <project>/.claude/rules/**/*.md, ~/.claude/output-styles/*.md': '~/.claude/output-styles/*.md',
+  'claude-code: settings.json#hooks (with array position; ~/.claude/settings.json, <project>/.claude/settings.json and settings.local.json), plugin hooks.json / .mcp.json': 'settings.json#hooks',
   'claude-code: ~/.claude.json#mcpServers and #projects.<path>.mcpServers (only the necessary keys), installed_plugins.json + settings.json#enabledPlugins': '#projects.<path>.mcpServers',
   'claude-code: ~/.claude/projects/<slug>/memory/MEMORY.md (protected by default), ~/.claude.json#skillUsage (invocation)': '~/.claude/projects/<slug>/memory/MEMORY.md',
   'codex: $CODEX_HOME/AGENTS.md and <project>/AGENTS.md (AGENTS.override.md, hierarchical concatenation, project_doc_max_bytes are not supported)': '$CODEX_HOME/AGENTS.md',
-  "codex: ~/.agents/skills/*/SKILL.md (symlinks record real_path), $CODEX_HOME/skills (undocumented, low confidence), config.toml's [[skills.config]] path": '[[skills.config]]',
+  "codex: ~/.agents/skills/*/SKILL.md (symlinks record real_path), $CODEX_HOME/skills (deprecated upstream, still read; medium confidence), config.toml's [[skills.config]] path": '[[skills.config]]',
   "codex: $CODEX_HOME/agents/*.toml, $CODEX_HOME/hooks.json, config.toml's [mcp_servers.*] / [plugins.*]": '$CODEX_HOME/agents/*.toml',
   'codex: $CODEX_HOME/rules/*.rules (kind=exec_policy. Presence and line count only; the DSL itself is not parsed)': '$CODEX_HOME/rules/*.rules',
   'common: an explicitly declared launch script\'s (--launcher) --append-system-prompt "$(cat <path>)" is collected as an append_system_prompt Binding':
@@ -45,7 +49,7 @@ const COVERAGE_LINE_ANCHORS_EN: Record<string, string> = {
   'Codex-side MCP connection status / API errors (there is currently no equivalent structural record obtainable from rollouts without reading conversation content; claude-code is observed via --probe, #69)':
     'Codex-side MCP connection status',
   'Automatic discovery of shell config (.zshrc etc.), launchd plists, or cron. Launch scripts are only considered when passed via --launcher': 'launchd plists',
-  'claude-code: walking up parent directories for CLAUDE.md, Enterprise deployments other than managed-settings, cross-checking against settings.json#outputStyle':
+  'claude-code: the contents of CLAUDE.md files in parent directories, managed settings delivered by MDM, the registry or a server, hooks declared inside managed settings, project rules directories linked from outside the project, plugin commands/, cross-checking against settings.json#outputStyle':
     'settings.json#outputStyle',
   'codex: AGENTS.override.md, hierarchical concatenation from the project root to cwd, project_doc_max_bytes, <project>/.codex/{agents,hooks.json,config.toml}, inline [hooks], plugin-bundled hooks, hook trust state, admin/system skill placement':
     '<project>/.codex/{agents,hooks.json,config.toml}',

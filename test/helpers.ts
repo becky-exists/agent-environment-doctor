@@ -93,7 +93,7 @@ export async function collectFixture(name: string, exp?: Expectation): Promise<S
   process.env['PATH'] = dirname(process.execPath);
   try {
     const project = exp?.project ? join(FIXTURES, name, exp.project) : null;
-    const { snapshot } = await collect([claudeCodeAdapter, codexAdapter], { home, project, launchers: fixtureLaunchers(name, exp) });
+    const { snapshot } = await collect([claudeCodeAdapter, codexAdapter], { home, project, managedDir: join(home, 'managed'), launchers: fixtureLaunchers(name, exp) });
     if (!exp?.probe) return snapshot;
     // active runtime も観測する（ディスクの記録を読むだけ。起動しない）
     const obs = await observeActiveRuntime({

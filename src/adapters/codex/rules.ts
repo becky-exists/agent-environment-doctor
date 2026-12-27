@@ -8,6 +8,7 @@
  *   docs:codex/subagents        https://developers.openai.com/codex/subagents
  *   docs:codex/config-reference https://developers.openai.com/codex/config-reference
  *   docs:codex/rules            https://developers.openai.com/codex/rules
+ *   source:codex/host_roots.rs  https://github.com/openai/codex/blob/main/codex-rs/ext/skills/src/host_roots.rs
  * 公式に無い挙動は measured:<date> のまま confidence を下げ、since を付ける。断定しない。
  */
 
@@ -22,6 +23,7 @@ export const CODEX_DOCS = {
   subagents: 'https://developers.openai.com/codex/subagents',
   configReference: 'https://developers.openai.com/codex/config-reference',
   rules: 'https://developers.openai.com/codex/rules',
+  hostRoots: 'https://github.com/openai/codex/blob/main/codex-rs/ext/skills/src/host_roots.rs',
 } as const;
 
 export const CODEX_RULES: DiscoveryRule[] = [
@@ -54,12 +56,11 @@ export const CODEX_RULES: DiscoveryRule[] = [
   },
   {
     rule_id: 'codex.skill.codex_home_skills',
-    rule_source: 'measured:2026-09-07',
+    rule_source: `source:codex/host_roots.rs ${CODEX_DOCS.hostRoots}`,
     description:
-      '$CODEX_HOME/skills/ is not listed among the official standard search locations. However, on 0.153.4 we observed $CODEX_HOME/skills/.system/* actually being read (undocumented). Isolated as version-dependent',
-    confidence: 'low',
-    since: '0.153.4',
-    until: null,
+      '$CODEX_HOME/skills/ is a deprecated user location that Codex still reads for backward compatibility, per the official source. The skills documentation lists $HOME/.agents/skills instead and does not mention this path',
+    // 公式ソースにあるが非推奨で、いつ外れてもおかしくない。codex の版は取得しないので high にしない
+    confidence: 'medium',
   },
   {
     rule_id: 'codex.skill.requires_dir_skill_md',
@@ -112,7 +113,7 @@ export const CODEX_RULES: DiscoveryRule[] = [
 ];
 
 export function rulesFor(_version: string | null): DiscoveryRule[] {
-  // ponytail: since/until は codex_home_skills / plugin.enabled_flag に付けたが、版で絞る実装は
+  // 意図的に単純化: since/until は plugin.enabled_flag に付けたが、版で絞る実装は
   // 版差が 2 つ以上観測されてから。今は全版共通で返す
   return CODEX_RULES;
 }
@@ -132,7 +133,7 @@ export function codexSearchPaths(home: string, project: string | null, configHom
   const ch = configHome ?? join(home, '.codex');
   const paths: SearchPath[] = [
     { path: join(home, '.agents', 'skills'), owner: 'shared', kind: 'skill', precedence: 1, in_search_path: true, shape: 'dir_with_skill_md' },
-    // undocumented（confidence low）。収集はするが規則側で隔離する
+    // 非推奨だが互換のため今も読まれる（公式ソース）
     { path: join(ch, 'skills'), owner: 'user', kind: 'skill', precedence: 2, in_search_path: true, shape: 'dir_with_skill_md' },
     { path: join(ch, 'agents'), owner: 'user', kind: 'agent_def', precedence: 2, in_search_path: true, shape: 'flat_toml' },
     { path: join(ch, 'rules'), owner: 'user', kind: 'exec_policy', precedence: 2, in_search_path: true, shape: 'rules_dsl' },

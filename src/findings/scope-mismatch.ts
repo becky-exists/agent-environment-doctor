@@ -85,7 +85,7 @@ export async function detectScopeMismatch(ctx: FindingContext): Promise<Detector
       { type: 'resource', resource_id: r.resource_id, path: r.path, line: hit.line },
     ];
     if (sibling && siblingBinding) {
-      evidence.push({ type: 'contrast', resource_id: sibling.resource_id, path: sibling.path, note: `same directory, declares paths: ${JSON.stringify(siblingBinding.scope_condition)}, load_mode=path_conditional` });
+      evidence.push({ type: 'contrast', resource_id: sibling.resource_id, path: sibling.path, note: `same rules directory, declares paths: ${JSON.stringify(siblingBinding.scope_condition)}, load_mode=path_conditional` });
     }
     for (const b of others) evidence.push({ type: 'binding', binding_id: b.binding_id, resource_id: b.resource_id, resource_path: b.resource_path, runtime: b.runtime, mechanism: b.mechanism, rule_id: b.rule_id });
 
@@ -98,7 +98,7 @@ export async function detectScopeMismatch(ctx: FindingContext): Promise<Detector
       // （bundle 投影ではそこだけを狙って落とせる。通常の report では detail 経由で見える）
       summary:
         `${tilde(r.path, home)} loads into every ${auto.runtime} session (no paths: frontmatter, load_mode=always), but line ${hit.line} states a launch condition (see detail.condition for the matched line). ` +
-        (condA ? `${tilde(sibling!.path, home)} in the same directory scopes itself with paths:. ` : 'No sibling rule in the same directory uses paths:, so this is a heuristic match only. ') +
+        (condA ? `${tilde(sibling!.path, home)} under the same rules directory scopes itself with paths:. ` : 'No other rule under the same rules directory uses paths:, so this is a heuristic match only. ') +
         (others.length ? `The same file also enters through ${others.map((b) => b.mechanism).join(', ')} (${others.map((b) => describeSource(b.source_ref, home)).join('; ')}).` : ''),
       subject: { resource_id: r.resource_id, path: r.path, name: r.name, runtime: auto.runtime },
       evidence_refs: evidence,

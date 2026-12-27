@@ -4,7 +4,7 @@
 Diagnoses the gap between what exists on disk and what Claude Code / Codex can actually see or use at runtime.
 Not a prerequisite checker. Not an optimizer. Read only.
 
-> Current release: **v1.1.0**. Supports macOS / Windows (native), Claude Code / Codex, Node `>=20`. Published at [github.com/becky-exists/agent-environment-doctor](https://github.com/becky-exists/agent-environment-doctor).
+> Current release: **v1.1.2**. Supports macOS / Windows (native), Claude Code / Codex, Node `>=20`. Published at [github.com/becky-exists/agent-environment-doctor](https://github.com/becky-exists/agent-environment-doctor).
 
 Environments drift silently: a skill sitting in the wrong format so it never loads, a rule meant for one launch condition firing in every session, a reference to a plugin that no longer exists. Nobody notices day to day — the "Installed State" (what's on disk) and the "**Effective Runtime State**" (what actually loads into the *next* session you launch) quietly pull apart. That gap is what this tool measures.
 

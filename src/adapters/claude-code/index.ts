@@ -7,7 +7,7 @@
 
 import { execFile } from 'node:child_process';
 import { readdir, readFile, stat, realpath } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import yaml from 'js-yaml';
 
@@ -26,7 +26,7 @@ import type {
   SourceRef,
 } from '../../ir/types.js';
 import type { CollectContext, ProbeSpec, RuntimeAdapter, SearchPath } from '../types.js';
-import { claudeSearchPaths, rulesFor } from './rules.js';
+import { AGENTS_MD_SINCE, claudeSearchPaths, managedConfigDir, rulesFor } from './rules.js';
 import { extractReferences } from './references.js';
 import { TOOL_VERSION } from '../../version.js';
 
@@ -35,6 +35,10 @@ const TOOL = 'agent-doctor';
 
 /** collectResources（非同期）で解析した launcher の注入を computeBindings（同期）へ渡す。キー = launcher の絶対パス */
 const launcherInjectionsCache = new Map<string, ReturnType<typeof extractLauncherInjections>>();
+
+/** project の AGENTS.md がどの経路で読まれるか。collectResources で調べて computeBindings へ渡す。キー = AGENTS.md の絶対パス */
+type AgentsMdRoute = 'direct' | 'via_claude_md' | 'not_read';
+const agentsMdRouteCache = new Map<string, AgentsMdRoute>();
 
 // ───────────────────────── 小さなユーティリティ ─────────────────────────
 
@@ -174,6 +178,89 @@ async function makeResource(
   return r;
 }
 
+/** rules/ の下の .md を全階層から集める。symlink は辿り、同じ実体は 1 回だけ（循環で止まらなくならないように）。
+ * within（project の根の実体）を渡すと、その外へ出るディレクトリのリンクは辿らず、辿らなかったことを記録する。
+ * 公式も、外を指すリンクは利用者が承認するまで読まない（docs:memory.md#share-rules-across-projects-with-symlinks）
+ */
+async function listRuleFiles(dir: string, what: string, within: string | null, visited = new Set<string>()): Promise<string[]> {
+  const real = await realpath(dir).catch(() => dir);
+  if (visited.has(real)) return [];
+  if (within !== null && visited.size > 0 && real !== within && !real.startsWith(within.endsWith(sep) ? within : within + sep)) {
+    recordAccess({
+      target: dir,
+      collector: 'claude-code',
+      what,
+      status: 'not_applicable',
+      reason: 'the link points outside the project; Claude Code loads it only after external imports are approved, so it was not followed',
+      runtime: 'claude-code',
+    });
+    return [];
+  }
+  visited.add(real);
+  const out: string[] = [];
+  for (const entry of await listDir(dir, what)) {
+    const full = join(dir, entry);
+    let isDir = false;
+    try {
+      isDir = (await stat(full)).isDirectory();
+    } catch {
+      continue;
+    }
+    if (isDir) out.push(...(await listRuleFiles(full, what, within, visited)));
+    else if (entry.endsWith('.md')) out.push(full);
+  }
+  return out;
+}
+
+/** workflow の呼び名はファイル名ではなく `export const meta = { name }`。実行せず文字列として読む */
+const WORKFLOW_META_NAME = /export\s+const\s+meta\s*=\s*\{[\s\S]*?\bname\s*:\s*(['"`])([^'"`\r\n]+)\1/;
+
+/** plugin の workflow。`/<plugin>:<name>` のコマンドとして動くので kind は command */
+async function makeWorkflowResource(path: string, owner: Owner, plugName: string): Promise<Resource | null> {
+  const r = await makeResource(path, 'command', owner, basename(path, '.js'));
+  if (!r) return null;
+  const name = WORKFLOW_META_NAME.exec(await readFile(path, 'utf8'))?.[2] ?? r.name;
+  // JavaScript のバッククォートは文字列の記号で、`ns:name` の参照の書き方ではない
+  return { ...r, name: `${plugName}:${name}`, references: [] };
+}
+
+/**
+ * project の AGENTS.md を Claude Code が読むか（docs:memory.md#when-claude-code-reads-agents-md）。
+ * 既定では、project か上の階層に CLAUDE.md 系が 1 つも無い時だけ読む。CLAUDE.md からの @import と symlink は別経路で読まれる。
+ * 意図的に単純化: 直接の @import だけを見る（孫の import は辿らない）。instructionFiles は個人設定だけを見る。
+ */
+async function agentsMdRoute(target: string, project: string, cc: string, settings: Record<string, any> | null): Promise<AgentsMdRoute> {
+  const targetReal = await realpath(target).catch(() => target);
+  let blocked = false;
+  // ファイルシステムの根は公式も見ない
+  for (let dir = project; dirname(dir) !== dir; dir = dirname(dir)) {
+    for (const p of [join(dir, 'CLAUDE.md'), join(dir, '.claude', 'CLAUDE.md'), join(dir, 'CLAUDE.local.md')]) {
+      if (p === join(cc, 'CLAUDE.md')) continue; // 個人の CLAUDE.md は数えない
+      const text = await readFile(p, 'utf8').catch(() => null);
+      if (text === null) continue;
+      blocked = true;
+      if ((await realpath(p).catch(() => p)) === targetReal) return 'via_claude_md';
+      for (const m of text.matchAll(/(?:^|\s)@([^\s`]*AGENTS\.md)\b/g)) {
+        if (resolve(dirname(p), m[1]!) === target) return 'via_claude_md';
+      }
+    }
+  }
+  const ids = ['cc-plugin-agents-md@builtin', 'agents-md@builtin']; // 後者は 2.1.285 より前の名前
+  if (ids.some((id) => settings?.['enabledPlugins']?.[id] === false)) return 'not_read';
+  const mode = ids.map((id) => settings?.['pluginConfigs']?.[id]?.options?.instructionFiles).find((x) => typeof x === 'string');
+  if (mode === 'claude-md-and-agents-md') return 'direct';
+  if (mode === 'claude-md' || mode === 'managed-only') return 'not_read';
+  return blocked ? 'not_read' : 'direct';
+}
+
+/** 版が min 以上か。版が分からない時は null */
+function atLeast(version: string | null, min: string): boolean | null {
+  if (!version) return null;
+  const [a, b] = [version, min].map((v) => v.split('.').map(Number)) as [number[], number[]];
+  const i = b.findIndex((n, k) => n !== a[k]);
+  return i < 0 || (a[i] ?? 0) > b[i]!;
+}
+
 /** 合成 Resource（settings の一部など、ファイル全体でないもの）*/
 function makeSyntheticResource(
   virtualPath: string,
@@ -252,15 +339,23 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
 
   async collectResources(ctx: CollectContext): Promise<Resource[]> {
     const cc = ctx.configHome ?? join(ctx.home, '.claude');
+    const managed = ctx.managedDir ?? managedConfigDir();
     const out: Resource[] = [];
+    // project が home の時は個人設定と project 設定が同じファイルになる。同じパスは 1 回だけ
+    const seenPaths = new Set<string>();
     const push = (r: Resource | null) => {
-      if (r) out.push(r);
+      if (!r || seenPaths.has(r.path)) return;
+      seenPaths.add(r.path);
+      out.push(r);
     };
 
     // instruction
+    push(await makeResource(join(managed, 'CLAUDE.md'), 'instruction', 'builtin', 'CLAUDE.md(managed)'));
     push(await makeResource(join(cc, 'CLAUDE.md'), 'instruction', 'user', 'CLAUDE.md(user)'));
     if (ctx.project) {
       push(await makeResource(join(ctx.project, 'CLAUDE.md'), 'instruction', 'project', 'CLAUDE.md(project)'));
+      push(await makeResource(join(ctx.project, '.claude', 'CLAUDE.md'), 'instruction', 'project', '.claude/CLAUDE.md(project)'));
+      push(await makeResource(join(ctx.project, 'CLAUDE.local.md'), 'instruction', 'project', 'CLAUDE.local.md(project)'));
     }
 
     // skill: <dir>/SKILL.md（発見される形）と 平置き .md（発見されない形）の両方を収集
@@ -318,13 +413,28 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         if (typeof hookRef === 'string') {
           push(await makeResource(resolve(root, hookRef), 'hook_script', owner, `${plugName}:hooks(manifest)`));
         }
+        // plugin の workflow。plugin.json の workflows は既定の workflows/ を置き換える。plugin の外を指すパスは公式も読まない
+        for (const ref of [manifest?.['workflows'] ?? './workflows'].flat()) {
+          if (typeof ref !== 'string') continue;
+          const at = resolve(root, ref);
+          if (!at.startsWith(resolve(root) + sep)) continue;
+          const files = at.endsWith('.js') ? [at] : (await listDir(at)).filter((f) => f.endsWith('.js')).map((f) => join(at, f));
+          for (const f of files) push(await makeWorkflowResource(f, owner, plugName));
+        }
         void mkt;
       }
     }
 
     // agent_def / rule / output_style
     for (const sp of this.searchPaths(ctx)) {
-      if (!['agent_def', 'rule', 'output_style', 'command'].includes(sp.kind)) continue;
+      if (sp.kind === 'rule') {
+        const within = sp.owner === 'project' && ctx.project ? await realpath(ctx.project).catch(() => ctx.project) : null;
+        for (const f of await listRuleFiles(sp.path, `rule (${sp.owner})`, within)) {
+          push(await makeResource(f, 'rule', sp.owner, toPosixPath(relative(sp.path, f)).replace(/\.md$/, '')));
+        }
+        continue;
+      }
+      if (!['agent_def', 'output_style', 'command'].includes(sp.kind)) continue;
       for (const entry of await listDir(sp.path, `${sp.kind} (${sp.owner})`)) {
         if (!entry.endsWith('.md')) continue;
         push(await makeResource(join(sp.path, entry), sp.kind, sp.owner, entry.replace(/\.md$/, '')));
@@ -333,7 +443,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
 
     // settings（precedence 順に別 Resource として持つ）
     for (const [p, owner] of [
-      [join(cc, 'managed-settings.json'), 'builtin'],
+      [join(managed, 'managed-settings.json'), 'builtin'],
+      ...(await listDir(join(managed, 'managed-settings.d')))
+        .filter((f) => f.endsWith('.json'))
+        .map((f) => [join(managed, 'managed-settings.d', f), 'builtin'] as const),
       [join(cc, 'settings.json'), 'user'],
       [join(cc, 'settings.local.json'), 'user'],
       ...(ctx.project
@@ -348,25 +461,45 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
 
     // hook: settings.json#hooks を 1 hook = 1 Resource に展開（provenance に配列位置を含める）
     const settings = await readJson<Record<string, any>>(join(cc, 'settings.json'), 'settings.json');
-    const settingsMtime = (await exists(join(cc, 'settings.json')))
-      ? (await stat(join(cc, 'settings.json'))).mtime.toISOString()
-      : new Date().toISOString();
-    if (settings?.['hooks']) {
-      for (const [event, groups] of Object.entries(settings['hooks'] as Record<string, any[]>)) {
+    for (const [p, owner, json] of [
+      [join(cc, 'settings.json'), 'user', settings],
+      ...(ctx.project
+        ? ([
+            [join(ctx.project, '.claude', 'settings.json'), 'project', await readJson(join(ctx.project, '.claude', 'settings.json'), 'project settings')],
+            [join(ctx.project, '.claude', 'settings.local.json'), 'project', await readJson(join(ctx.project, '.claude', 'settings.local.json'), 'project local settings')],
+          ] as const)
+        : []),
+    ] as Array<[string, Owner, Record<string, any> | null]>) {
+      if (!json?.['hooks']) continue;
+      const mtime = (await stat(p)).mtime.toISOString();
+      for (const [event, groups] of Object.entries(json['hooks'] as Record<string, any[]>)) {
         (groups ?? []).forEach((group, gi) => {
           (group?.hooks ?? []).forEach((h: any, hi: number) => {
-            out.push(
+            push(
               makeSyntheticResource(
-                `${join(cc, 'settings.json')}#hooks.${event}[${gi}].hooks[${hi}]`,
+                `${p}#hooks.${event}[${gi}].hooks[${hi}]`,
                 'hook_script',
-                'user',
+                owner,
                 `${event}[${gi}][${hi}]`,
                 { event, matcher: group?.matcher ?? null, ...h },
-                settingsMtime,
+                mtime,
               ),
             );
           });
         });
+      }
+    }
+
+    // AGENTS.md（Codex と同じファイル）。Claude Code が読むかどうかは他のファイルと設定で決まる
+    if (ctx.project) {
+      for (const [p, name] of [
+        [join(ctx.project, 'AGENTS.md'), 'AGENTS.md(project)'],
+        [join(ctx.project, '.claude', 'AGENTS.md'), '.claude/AGENTS.md(project)'],
+      ] as const) {
+        const r = await makeResource(p, 'instruction', 'project', name);
+        if (!r) continue;
+        agentsMdRouteCache.set(p, await agentsMdRoute(p, ctx.project, cc, settings));
+        push(r);
       }
     }
 
@@ -439,8 +572,6 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const sps = this.searchPaths(ctx);
     const base = { runtime: this.id, runtime_version: info.version };
     const cc = ctx.configHome ?? join(ctx.home, '.claude');
-    const settingsPath = join(cc, 'settings.json');
-    const settingsRes = resources.find((r) => r.path === settingsPath);
     const byPath = new Map(resources.map((r) => [r.path, r]));
 
     const discovery = (sp: SearchPath | undefined, fallback: string): SourceRef => ({ type: 'discovery', search_path: sp?.path ?? fallback });
@@ -518,7 +649,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           confidence: 'high',
           load_mode: hasPaths ? 'path_conditional' : 'always',
           scope_condition: hasPaths ? (paths as string[]) : null,
-          applies_to: ['session'],
+          // 無条件の rule はサブエージェントにも載る。paths: 付きがどう載るかは公式に書かれていない
+          applies_to: hasPaths ? ['session'] : ['session', 'subagent'],
         })];
       }
 
@@ -526,6 +658,24 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         // launcher が注入するために収集した instruction（探索パス外）は、それ自身の自動ロード経路を持たない。
         // 自動ロードの Binding は作らず、後段の launcher 由来（append_system_prompt）Binding だけになる
         if (/\(injected\)$/.test(r.name)) return [];
+        if (/(^|\/)AGENTS\.md\(project\)$/.test(r.name)) {
+          const route = agentsMdRouteCache.get(r.path) ?? 'not_read';
+          const supported = atLeast(info.version, AGENTS_MD_SINCE);
+          const loaded = route === 'via_claude_md' || (route === 'direct' && supported !== false);
+          return [withBindingId({
+            ...common,
+            mechanism: 'instruction_concat',
+            source_ref: discovery(sp, r.path),
+            discovered: loaded,
+            rule_id: 'claude.instruction.agents_md_fallback',
+            rule_source: 'docs:memory.md#when-claude-code-reads-agents-md',
+            // 版が分からなければ、直接読む版かどうかを確かめられない
+            confidence: route === 'direct' && supported === null ? 'medium' : 'high',
+            load_mode: loaded ? 'always' : 'never',
+            scope_condition: null,
+            applies_to: loaded ? ['session', 'subagent'] : [],
+          })];
+        }
         return [withBindingId({
           ...common,
           mechanism: 'instruction_concat',
@@ -536,7 +686,22 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           confidence: 'high',
           load_mode: 'always',
           scope_condition: null,
-          // SubagentStart は親の CLAUDE.md を継承しない
+          // サブエージェントも同じ階層の CLAUDE.md を読む（Explore / Plan / web-fetch と omitClaudeMd は例外）
+          applies_to: ['session', 'subagent'],
+        })];
+      }
+
+      if (r.kind === 'command' && r.owner.startsWith('plugin:')) {
+        return [withBindingId({
+          ...common,
+          mechanism: 'skill_description',
+          source_ref: discovery(sp, 'plugin'),
+          discovered: true,
+          rule_id: 'claude.workflow.plugin_workflows',
+          rule_source: 'docs:workflows.md#distribute-a-workflow-in-a-plugin',
+          confidence: 'high',
+          load_mode: 'on_demand',
+          scope_condition: null,
           applies_to: ['session'],
         })];
       }
@@ -594,9 +759,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         const event = String((r.declared.raw as any)?.['event'] ?? '');
         const applies: Binding['applies_to'] = event.startsWith('Subagent') ? ['subagent'] : ['session'];
         const [file, locator] = r.path.split('#', 2);
+        const container = byPath.get(file!);
         const src: SourceRef =
-          settingsRes && file === settingsPath
-            ? { type: 'resource', resource_id: settingsRes.resource_id, resource_path: settingsRes.path, locator: locator ?? null }
+          container?.kind === 'settings'
+            ? { type: 'resource', resource_id: container.resource_id, resource_path: container.path, locator: locator ?? null }
             : { type: 'external', ref: file!, locator: locator ?? null };
         return [withBindingId({
           ...common,

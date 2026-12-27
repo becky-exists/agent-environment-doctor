@@ -8,9 +8,12 @@
  * confidence: 'probe_required' にして断定しない。
  */
 
-import { join } from 'node:path';
+import { join, posix, win32 } from 'node:path';
 
 import type { DiscoveryRule, SearchPath } from '../types.js';
+
+/** AGENTS.md を直接読むようになった版 */
+export const AGENTS_MD_SINCE = '2.1.277';
 
 export const CLAUDE_RULES: DiscoveryRule[] = [
   {
@@ -47,16 +50,35 @@ export const CLAUDE_RULES: DiscoveryRule[] = [
     confidence: 'medium',
   },
   {
+    rule_id: 'claude.workflow.plugin_workflows',
+    rule_source: 'docs:workflows.md#distribute-a-workflow-in-a-plugin',
+    description:
+      'A plugin\'s workflows/*.js runs as /<plugin>:<meta.name>. A "workflows" field in plugin.json replaces the default workflows/ directory',
+    confidence: 'high',
+  },
+  {
     rule_id: 'claude.rule.paths_optional',
     rule_source: 'docs:memory.md#path-specific-rules',
-    description: 'rules/*.md is path-conditional if frontmatter has paths:, otherwise always loaded',
+    description: 'rules/**/*.md (subdirectories included) is path-conditional if frontmatter has paths:, otherwise always loaded',
     confidence: 'high',
   },
   {
     rule_id: 'claude.instruction.always_loaded',
     rule_source: 'docs:memory.md#how-claude-md-files-load',
-    description: 'CLAUDE.md files are concatenated in Managed > User > Project > parent-walk order (not overwritten)',
+    description:
+      'CLAUDE.md files are concatenated in Managed > User > Project order (not overwritten). ' +
+      'A project\'s files are CLAUDE.md, .claude/CLAUDE.md and CLAUDE.local.md; parent directories load too, but are not collected',
     confidence: 'high',
+  },
+  {
+    rule_id: 'claude.instruction.agents_md_fallback',
+    rule_source: 'docs:memory.md#when-claude-code-reads-agents-md',
+    description:
+      'A project\'s AGENTS.md and .claude/AGENTS.md load only when no CLAUDE.md, .claude/CLAUDE.md or CLAUDE.local.md exists in the project or above it (~/.claude/CLAUDE.md does not count), ' +
+      'when the instructionFiles option says to read both, or when one of those files imports or links to it',
+    confidence: 'high',
+    since: AGENTS_MD_SINCE,
+    until: null,
   },
   {
     rule_id: 'claude.skill.description_always_loaded',
@@ -71,9 +93,11 @@ export const CLAUDE_RULES: DiscoveryRule[] = [
     confidence: 'high',
   },
   {
-    rule_id: 'claude.subagent.no_instruction_inherit',
-    rule_source: 'docs:memory.md',
-    description: 'SubagentStart does not inherit the parent\'s CLAUDE.md / auto memory',
+    rule_id: 'claude.subagent.instructions_loaded',
+    rule_source: 'docs:sub-agents.md#what-loads-at-startup',
+    description:
+      'A subagent loads every level of the CLAUDE.md hierarchy the main conversation loads (project rules, CLAUDE.local.md, managed files and AGENTS.md included). ' +
+      'Exceptions: the built-in Explore, Plan and web-fetch agents skip it, and omitClaudeMd limits a subagent to managed files. The parent\'s auto memory is not listed among what loads',
     confidence: 'high',
   },
   {
@@ -119,6 +143,13 @@ export function ruleById(rule_id: string): DiscoveryRule {
   const r = CLAUDE_RULES.find((x) => x.rule_id === rule_id);
   if (!r) throw new Error(`unknown rule_id: ${rule_id}`);
   return r;
+}
+
+/** 組織が配る設定の置き場所（docs:managed-settings.md）。~/.claude の下ではない */
+export function managedConfigDir(platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'darwin') return posix.join('/Library', 'Application Support', 'ClaudeCode');
+  if (platform === 'win32') return win32.join('C:\\', 'Program Files', 'ClaudeCode');
+  return '/etc/claude-code';
 }
 
 /**

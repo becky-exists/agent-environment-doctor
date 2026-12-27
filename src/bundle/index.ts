@@ -233,6 +233,15 @@ export async function buildBundle(inp: BuildBundleInput): Promise<DiagnosticBund
     const identity = identitySegment(r.path);
     if (identity) R.registerIdentity(r.kind, identity);
     R.registerIdentity(r.kind, r.name);
+    // rules/ の下の階層は名前が `<dir>/<file>` になる。区切りが `\\` のパスでも残らないよう 1 段ずつ登録する
+    if (r.kind === 'rule') for (const seg of r.name.split('/')) R.registerIdentity(r.kind, seg);
+  }
+  // .md が 1 つも無い・読めなかった階層は resource に出ないが、見に行った記録（access）にはパスが残る
+  const rulePaths = (s.access ?? []).filter((a) => a.what.startsWith('rule (')).map((a) => a.target);
+  for (const root of rulePaths) {
+    for (const p of rulePaths) {
+      if (p.startsWith(root) && p.length > root.length) for (const seg of p.slice(root.length).split(/[/\\]/)) R.registerIdentity('rule', seg);
+    }
   }
 
   // 行数は本文を読んで数えるが、**本文は保持しない**

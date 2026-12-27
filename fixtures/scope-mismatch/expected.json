@@ -41,7 +41,7 @@
         {
           "type": "contrast",
           "path": "~/.claude/rules/family-scope.md",
-          "note": "same directory, declares paths:, load_mode=path_conditional"
+          "note": "same rules directory, declares paths:, load_mode=path_conditional"
         }
       ],
       "why": "Condition A (static): load_mode=always while a sibling in the same directory is path_conditional, so the conditional mechanism exists and is unused. Condition B (heuristic): line 3 states a launch condition. A+B together = warn. The same file also enters through the launcher (--append-system-prompt), so the Doctor must show both bindings; that is what mechanism in the Binding identity is for."

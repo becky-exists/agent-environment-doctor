@@ -1,5 +1,11 @@
 # Agent Environment Doctor — Release Notes
 
+## 1.1.2
+
+- Fixed a false `ERROR`: references to a plugin's `workflows/*.js` (`<plugin>:<name>`) now resolve instead of being reported as missing.
+- Claude Code's documented locations are now read: `.claude/CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` (marked as loaded only when Claude Code would read it), nested `rules/`, the system managed-settings directory, and hooks in project settings. Rule descriptions for subagents and `$CODEX_HOME/skills` match the current official sources.
+- Scanning with the home directory as the project no longer stops with a `duplicate binding_id` error, and nested rule directory names are anonymized in strict bundles.
+
 ## 1.1.1
 
 Fixed a privacy defect in `bundle`: when the diagnosed project directory was located **inside the home directory**, the project's real folder name could survive redaction — at `--redact strict` as well — and the bundle's own self-check still reported `passed`. Reported by a third-party reviewer who ran v1.1.0 on their own Windows environment; reproduced here on macOS before fixing. If you generated a bundle from a project under your home directory with 1.0.0–1.1.0 and shared it, that bundle may contain the project's folder name. No file contents, secrets, usernames or home paths were affected; the leak was limited to the project directory name.

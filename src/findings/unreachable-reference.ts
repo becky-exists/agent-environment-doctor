@@ -76,9 +76,10 @@ export function detectUnreachableReference(ctx: FindingContext): DetectorResult 
   }
 
   // ── missing_target ────────────────────────────────────────────────────
-  // 到達可能な名前。skill と agent_def（plugin のものは "<plugin>:<name>" の名で収集されている。`ns:name` は両方を指しうる）
+  // 到達可能な名前。skill・agent_def・command（plugin のものは "<plugin>:<name>" の名で収集されている。`ns:name` はどれも指しうる。plugin の workflow は command）
+  const REFERABLE = new Set(['skill', 'agent_def', 'command']);
   const reachable = new Set<string>();
-  for (const r of s.resources) if ((r.kind === 'skill' || r.kind === 'agent_def') && bindingsFor(s, r).some((b) => b.discovered)) reachable.add(r.name);
+  for (const r of s.resources) if (REFERABLE.has(r.kind) && bindingsFor(s, r).some((b) => b.discovered)) reachable.add(r.name);
 
   // plugin の名前空間: "<ns>@<marketplace>" の ns。enabled かどうかは Binding.discovered
   const pluginState = new Map<string, { enabled: boolean; bindings: Binding[]; resource: Resource }[]>();
@@ -152,8 +153,8 @@ export function detectUnreachableReference(ctx: FindingContext): DetectorResult 
     // 対照: 同じ参照元にある、解決できる skill_ref
     const ok = primary.r.references.find((x) => x.syntax === 'skill_ref' && reachable.has(x.raw));
     if (ok) {
-      const target = s.resources.find((x) => (x.kind === 'skill' || x.kind === 'agent_def') && x.name === ok.raw && bindingsFor(s, x).some((b) => b.discovered));
-      if (target) evidence.push({ type: 'contrast', resource_id: target.resource_id, path: target.path, note: `\`${ok.raw}\` on line ${ok.line} of the same file resolves to this skill (discovered=true)` });
+      const target = s.resources.find((x) => REFERABLE.has(x.kind) && x.name === ok.raw && bindingsFor(s, x).some((b) => b.discovered));
+      if (target) evidence.push({ type: 'contrast', resource_id: target.resource_id, path: target.path, note: `\`${ok.raw}\` on line ${ok.line} of the same file resolves to this ${target.kind === 'command' ? 'workflow' : 'skill'} (discovered=true)` });
     }
 
     const where = sorted.map((x) => `${tilde(x.r.path, home)}:${x.line}`);
@@ -189,7 +190,7 @@ export function detectUnreachableReference(ctx: FindingContext): DetectorResult 
         ? `No plugin or skill named \`${ns}\` is installed, enabled, or collected for any runtime (${perRuntimeText})`
         : status === 'plugin_disabled'
           ? `Plugin \`${ns}\` appears in configuration and is not enabled in any runtime (${perRuntimeText})`
-          : `Plugin \`${ns}\` is enabled (${perRuntimeText}) but no collected skill or agent is named \`${raw}\``;
+          : `Plugin \`${ns}\` is enabled (${perRuntimeText}) but no collected skill, agent or workflow is named \`${raw}\``;
 
     // 確信度の等級:
     //   ns が plugin として実在（有効・無効を問わず）→ 参照先が本当に無い。error / high
@@ -246,6 +247,7 @@ export function searchedPlaces(ctx: FindingContext): string[] {
       out.push(join(rt.config_home, 'skills', '<dir>', 'SKILL.md'));
       if (s.env.project) out.push(join(s.env.project, '.claude', 'skills', '<dir>', 'SKILL.md'));
       out.push(`<installPath>/skills/<dir>/SKILL.md (plugins listed in installed_plugins.json)`);
+      out.push(`<installPath>/workflows/*.js (plugins listed in installed_plugins.json)`);
     } else {
       out.push(`${join(rt.config_home, 'config.toml')}#plugins`);
       out.push(`${join(rt.config_home, 'config.toml')}#skills.config[].path`);

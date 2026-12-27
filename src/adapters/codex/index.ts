@@ -376,16 +376,16 @@ export class CodexAdapter implements RuntimeAdapter {
             applies_to: [],
           });
         }
-        // $CODEX_HOME/skills は undocumented（confidence low、since 0.153.4）
-        const undocumentedHome = sp?.path === join(ch, 'skills');
+        // $CODEX_HOME/skills は非推奨だが互換のため今も読まれる（confidence medium）
+        const deprecatedHome = sp?.path === join(ch, 'skills');
         return withBindingId({
           ...common,
           mechanism: 'skill_description',
           source_ref: discovery(sp, r.path),
           discovered: isDirForm,
-          rule_id: !isDirForm ? 'codex.skill.requires_dir_skill_md' : undocumentedHome ? 'codex.skill.codex_home_skills' : 'codex.skill.agents_dir_included',
-          rule_source: undocumentedHome ? 'measured:2026-09-07' : `${D}skills`,
-          confidence: !isDirForm ? 'high' : undocumentedHome ? 'low' : 'high',
+          rule_id: !isDirForm ? 'codex.skill.requires_dir_skill_md' : deprecatedHome ? 'codex.skill.codex_home_skills' : 'codex.skill.agents_dir_included',
+          rule_source: deprecatedHome ? 'source:codex/host_roots.rs' : `${D}skills`,
+          confidence: !isDirForm ? 'high' : deprecatedHome ? 'medium' : 'high',
           load_mode: isDirForm ? 'on_demand' : 'never',
           scope_condition: null,
           applies_to: isDirForm ? ['session'] : [],

@@ -51,6 +51,8 @@ export interface CollectContext {
   project: string | null;
   /** CLAUDE_CONFIG_DIR / CODEX_HOME 相当の上書き */
   configHome?: string;
+  /** 組織が配る設定の置き場所。省略時は OS ごとの公式の場所（managedConfigDir）。テストで差し替える */
+  managedDir?: string;
   /**
    * 明示された起動スクリプト（絶対パス）。Phase 0 はここで渡された分だけ収集し、
    * shell 設定・launchd の全域探索はしない（Codex レビュー 2-D、2026-09-07）。
