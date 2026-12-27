@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 import { claudeCodeAdapter } from '../src/adapters/claude-code/index.js';
 import { managedConfigDir } from '../src/adapters/claude-code/rules.js';
 import { codexAdapter } from '../src/adapters/codex/index.js';
-import { buildBundle } from '../src/bundle/index.js';
+import { buildBundle, scanForResourceBodyLeaks } from '../src/bundle/index.js';
 import { runFindings } from '../src/findings/index.js';
 import { buildLlmReport } from '../src/llm-report.js';
 import { collect } from '../src/snapshot.js';
@@ -211,6 +211,32 @@ test('rules/: project の外を指すリンクは辿らず、辿らなかった�
   const whole = await make({ 'outside/o.md': '# o\n', 'project/.claude/settings.json': '{}' });
   await symlink(join(whole, 'outside'), join(whole, 'project', '.claude', 'rules'));
   assert.ok(!(await scan(whole)).resources.some((r) => r.kind === 'rule'));
+});
+
+test('bundle: hook の先頭の代入の値と、symlink の先の名前を残さない', { skip: process.platform === 'win32' ? 'symlink の作成に権限が要る' : false }, async () => {
+  const values = ['plainvalue-one', 'plain value two', 'plainvalue-three'];
+  const commands = [`ACME_TOKEN=${values[0]} ./notify.sh`, `A=1 MY_SECRET="${values[1]}" ./notify.sh --quiet`, `(DB_PASS=${values[2]} ./notify.sh)`];
+  const group = commands.map((command) => ({ hooks: [{ type: 'command', command }] }));
+  const root = await make({
+    'project/.claude/settings.local.json': JSON.stringify({ hooks: { Stop: group, SubagentStop: group } }),
+    'home/clients/northwind/rules/r.md': '# r\n',
+    'home/.claude/rules/a.md': '# a\n',
+  });
+  await symlink(join(root, 'home', 'clients', 'northwind', 'rules'), join(root, 'home', '.claude', 'rules', 'linked'));
+  // macOS の tmpdir は /private への symlink なので、home の手前に段が付く形もここで通る
+  const s = await scan(root);
+  assert.ok(s.resources.some((r) => r.real_path?.includes('northwind')));
+  const result = await runFindings(s, { readText });
+  const llm = await buildLlmReport(s, result, { readText });
+  for (const level of ['strict', 'standard'] as const) {
+    const bundle = await buildBundle({ snapshot: s, result, llm, clusters: [], history: null, level, readText });
+    const text = JSON.stringify(bundle);
+    for (const v of values) assert.ok(!text.includes(v), `${level}: ${v}`);
+    assert.deepEqual(bundle.redaction.self_check.leaks, [], level);
+    if (level === 'strict') assert.ok(!text.includes('northwind'));
+  }
+  // 自己検査の側も、値が出ていれば独立に気づく
+  assert.ok((await scanForResourceBodyLeaks(`x ${values[0]} x`, s, readText)).some((l) => l.kind === 'canary:hook_command_secret'));
 });
 
 test('rules/: 循環する symlink で止まらなくならない', { skip: process.platform === 'win32' ? 'symlink の作成に権限が要る' : false }, async () => {

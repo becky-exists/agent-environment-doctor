@@ -5,6 +5,7 @@
 - Fixed a false `ERROR`: references to a plugin's `workflows/*.js` (`<plugin>:<name>`) now resolve instead of being reported as missing.
 - Claude Code's documented locations are now read: `.claude/CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` (marked as loaded only when Claude Code would read it), nested `rules/`, the system managed-settings directory, and hooks in project settings. Rule descriptions for subagents and `$CODEX_HOME/skills` match the current official sources.
 - Scanning with the home directory as the project no longer stops with a `duplicate binding_id` error, and nested rule directory names are anonymized in strict bundles.
+- Fixed a privacy defect in `bundle`: for a hook command written as `NAME=value command`, the value was carried into the bundle at both redaction levels and the self-check did not notice. It is now dropped. If you shared a bundle and have such a hook, treat that value as exposed. In strict bundles, directory names on the way to a symlink target under home are anonymized too.
 
 ## 1.1.1
 

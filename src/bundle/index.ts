@@ -234,13 +234,17 @@ export async function buildBundle(inp: BuildBundleInput): Promise<DiagnosticBund
     if (identity) R.registerIdentity(r.kind, identity);
     R.registerIdentity(r.kind, r.name);
     // rules/ の下の階層は名前が `<dir>/<file>` になる。区切りが `\\` のパスでも残らないよう 1 段ずつ登録する
-    if (r.kind === 'rule') for (const seg of r.name.split('/')) registerRuleSegment(R, seg);
+    if (r.kind === 'rule') for (const seg of r.name.split('/')) registerPathSegment(R, 'rule', seg);
+    // symlink の先は利用者が付けた別の名前を通ることがある（home より下の段だけ。home と project は別に置換される）。
+    // home 自体が symlink の先にあると、実体は `/private` + home のように手前に段が付く
+    const at = r.real_path?.indexOf(s.env.home) ?? -1;
+    if (at >= 0) for (const seg of r.real_path!.slice(at + s.env.home.length).split(/[/\\]/).slice(0, -1)) registerPathSegment(R, 'link_target', seg);
   }
   // .md が 1 つも無い・読めなかった階層は resource に出ないが、見に行った記録（access）にはパスが残る
   const rulePaths = (s.access ?? []).filter((a) => a.what.startsWith('rule (')).map((a) => a.target);
   for (const root of rulePaths) {
     for (const p of rulePaths) {
-      if (p.startsWith(root) && p.length > root.length) for (const seg of p.slice(root.length).split(/[/\\]/)) registerRuleSegment(R, seg);
+      if (p.startsWith(root) && p.length > root.length) for (const seg of p.slice(root.length).split(/[/\\]/)) registerPathSegment(R, 'rule', seg);
     }
   }
 
@@ -470,7 +474,11 @@ export async function scanForResourceBodyLeaks(serialised: string, s: Snapshot, 
         // 先頭は実行ファイルのパスで home 置換を受けるため、全体一致は home 部分の違いで簡単にすり抜ける。
         // 引数（--token 等）には home が乗らないことが多く、そこがそのまま出ていれば本文が漏れている
         if (cmd.trim().length >= 12 && serialised.includes(cmd)) out.push({ kind: 'canary:hook_command_body', where: r.path, sample: clipLocal(cmd) });
-        const tail = cmd.trim().split(/\s+/).slice(1).join(' ');
+        for (const m of cmd.matchAll(SECRET_ASSIGNMENT)) {
+          const value = m[2] ?? m[3] ?? '';
+          if (value.length >= 8 && serialised.includes(value)) out.push({ kind: 'canary:hook_command_secret', where: r.path, sample: '(value not shown)' });
+        }
+        const tail = cmd.trim().replace(LEADING_ASSIGNMENTS, '').split(/\s+/).slice(1).join(' ');
         if (tail.length >= 8 && serialised.includes(tail)) out.push({ kind: 'canary:hook_command_args', where: r.path, sample: clipLocal(tail) });
       }
       continue;
@@ -607,12 +615,12 @@ function result_protected(r: FindingsResult): Set<string> {
 }
 
 /**
- * rules/ の下の階層は利用者が付けた名前なので、ドットで始まっていても登録する（置換は `.` の直後でも効く）。
+ * rules/ の下の階層や symlink の先は利用者が付けた名前なので、ドットで始まっていても登録する（置換は `.` の直後でも効く）。
  * runtime の設定ディレクトリと同じ名前だけは、登録すると全部のパスが読めなくなるので外す。
  */
-function registerRuleSegment(R: Redactor, seg: string): void {
+function registerPathSegment(R: Redactor, kind: string, seg: string): void {
   if (/^\.(claude|codex|agents|git|github)$/.test(seg)) return;
-  R.registerIdentity('rule', seg.replace(/^\.+/, ''));
+  R.registerIdentity(kind, seg.replace(/^\.+/, ''));
 }
 
 /** `.../<name>/SKILL.md` なら親ディレクトリ名、そうでなければ拡張子を除いたファイル名 */
@@ -748,9 +756,15 @@ function stripLines(v: unknown): void {
   }
 }
 
+const LEADING_ASSIGNMENTS = /^(?:[A-Za-z_]\w*=(?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s"'\\])*(?:\s+|$))+/;
+/** 秘密らしい名前への代入。値は 2 番目（引用符の中）か 3 番目 */
+const SECRET_ASSIGNMENT = /[A-Za-z_]*(?:key|token|secret|pass|pwd|auth|cred)\w*=(?:(["'])(.*?)\1|([^\s"';)]+))/gi;
+
 /** コマンド行を「形」だけにする。実行ファイルの位置と引数の個数まで */
 function shellShape(cmd: string): string {
-  const parts = cmd.trim().split(/\s+/);
-  const head = parts[0] ?? '';
+  // 先頭の `NAME=値` は実行ファイルではない。値は秘密のことがあるので落とす（引用符つきの空白も値の一部として読む）
+  const parts = cmd.trim().replace(LEADING_ASSIGNMENTS, '').split(/\s+/);
+  // `(NAME=値` のように頭にくっついた形でも、`=` から後ろは出さない
+  const head = (parts[0] ?? '').replace(/=.*$/s, '=(value not carried)');
   return parts.length > 1 ? `${head} (+${parts.length - 1} argument(s), not carried)` : head;
 }
