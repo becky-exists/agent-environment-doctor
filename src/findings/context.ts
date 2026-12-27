@@ -27,6 +27,8 @@ export interface FindingContext {
 export interface Skipped {
   detector: string;
   reason: string;
+  /** reason の中に `, ` 区切りでそのまま並べた資源名。bundle の strict はこれを使って置き換える */
+  listed_names?: string[];
 }
 
 export interface Suppressed {

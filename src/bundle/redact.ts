@@ -109,6 +109,9 @@ export function otherProjectNeedles(home: string, roots: string[], slugs: string
   return [...out];
 }
 
+/** Claude Code の MCP 道具名。置換済みの `mcp__<mcp_server-1>__…` には当たらない */
+export const MCP_TOOL_NAME = /mcp__([A-Za-z0-9_-]+?)__([A-Za-z0-9_-]+)/g;
+
 export interface RedactorOptions {
   home: string;
   /** 現在の project の絶対パス */
@@ -261,6 +264,9 @@ export class Redactor {
         return `<redacted:${name}>`;
       });
     }
+
+    // hook の名前は `PostToolUse:mcp__<server>__<tool>` の形で server 名を含む。`_` に挟まれるので資源名の置換では拾えない
+    if (this.level === 'strict') s = s.replace(MCP_TOOL_NAME, (_m, server: string, tool: string) => `mcp__${this.name('mcp_server', server)}__${this.name('mcp_tool', tool)}`);
 
     // 長いものから置換する（短い slug が長い slug の一部を食わないように）
     const keys = [...this.projectIds.keys()].sort((a, b) => b.length - a.length);

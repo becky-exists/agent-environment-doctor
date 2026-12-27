@@ -25,7 +25,7 @@ import type { HistoryResult } from '../history/events.js';
 import type { UiCluster } from '../ui/summary.js';
 import { memorySlugOf } from '../ir/slug.js';
 import { extractReferences } from '../adapters/claude-code/references.js';
-import { otherProjectNeedles, Redactor, scanForLeaks, type Leak, type RedactionLevel, type RedactionSummary } from './redact.js';
+import { MCP_TOOL_NAME, otherProjectNeedles, Redactor, scanForLeaks, type Leak, type RedactionLevel, type RedactionSummary } from './redact.js';
 
 export const BUNDLE_FORMAT = 'agent-doctor-diagnostic-bundle/0.1';
 
@@ -228,6 +228,8 @@ export async function buildBundle(inp: BuildBundleInput): Promise<DiagnosticBund
     ].filter((x): x is string => x !== null)),
   ];
   const R = new Redactor({ home: s.env.home, project: s.env.project, extraProjects: others, projectSlugs: slugs, level });
+  // セッションが持つ名前は資源として集めていないことがあり、説明文の中では引用符にも面していない
+  const listedNames = level === 'strict' ? inp.result.skipped.map((x) => x.listed_names ?? []).filter((x) => x.length > 0) : [];
 
   // 資源の識別セグメント（skill のディレクトリ名など）を先に登録する。
   // 登録しないと structure の名前だけ匿名化され、パスの中に生の名前が残る
@@ -361,7 +363,7 @@ export async function buildBundle(inp: BuildBundleInput): Promise<DiagnosticBund
     // #73: UI 用の cluster は overview（ローカルの人間画面）向けに command 等の本文をそのまま持つことがある
     // （ローカル表示は本文を保持してよい契約）。bundle 投影だけ、その本文を落とす
     clusters: stripClusterBodies(inp.clusters),
-    llm_report: stripBodies(inp.llm),
+    llm_report: replaceListedNames(stripBodies(inp.llm), listedNames, R),
     structure: {
       resources,
       counts: { resources: s.resources.length, bindings: s.bindings.length, observations: s.observations.length },
@@ -420,9 +422,10 @@ export async function buildBundle(inp: BuildBundleInput): Promise<DiagnosticBund
   // 自分で確かめる。「たぶん入っていない」で済ませない
   const serialised = JSON.stringify(redacted);
   // #91: rules[] が約束している project 根と slug も針にする（約束を自分で確かめる）
-  const leaks = scanForLeaks(redacted, { home: s.env.home, projects: [s.env.project, ...slugs].filter((x): x is string => !!x), extra: otherProjectNeedles(s.env.home, others, slugs) });
+  const leaks = scanForLeaks(redacted, { home: s.env.home, projects: [s.env.project, ...slugs].filter((x): x is string => !!x), extra: [...otherProjectNeedles(s.env.home, others, slugs), ...listedNames.map((x) => `(${x.join(', ')}`)] });
   // strict では「登録した名前が 1 つも生で残っていない」ことまで確かめる
   for (const sample of R.sweep(serialised)) leaks.push({ kind: 'resource_name', where: '$ (serialised)', sample });
+  if (level === 'strict') for (const m of serialised.match(MCP_TOOL_NAME) ?? []) leaks.push({ kind: 'mcp_tool_name', where: '$ (serialised)', sample: m });
   // #73: 個別の field 名当てに頼らない最後の網。①危険な形の key/value がそのまま残っていないか
   // ②rule / hook_script の本文が、field 名に関係なく文字列としてどこかに出ていないか（独立した canary 検査）
   leaks.push(...scanForUnsafeBodyKeys(redacted));
@@ -552,7 +555,7 @@ export function buildHostSignals(
       observed_at: m.observed_at,
       connection_attempts: m.connection_attempts,
       failures: m.failures,
-      last_error_kind: m.last_error_kind ? R.text(m.last_error_kind) : null,
+      last_error_kind: m.last_error_kind ? R.text(m.last_error_kind.split(m.mcp_server).join(R.name('mcp_server', m.mcp_server))) : null,
       latency_ms: m.latency_ms,
       latency_method: m.latency_method,
       session_refs: m.session_ids.map((id) => sessionRefOf.get(id)).filter((x): x is string => Boolean(x)),
@@ -630,6 +633,14 @@ function result_protected(r: FindingsResult): Set<string> {
 function registerPathSegment(R: Redactor, kind: string, seg: string): void {
   if (/^\.(claude|codex|agents|git|github)$/.test(seg)) return;
   R.registerIdentity(kind, seg.replace(/^\.+/, ''));
+}
+
+/** 説明文に `(a, b, c` の形で並べた名前を `<capability-N>` にする（strict） */
+function replaceListedNames(llm: LlmReport, lists: string[][], R: Redactor): LlmReport {
+  if (lists.length === 0) return llm;
+  const pairs = lists.map((names) => [`(${names.join(', ')}`, `(${names.map((n) => R.name('capability', n)).join(', ')}`] as const);
+  const fix = (text: string) => pairs.reduce((t, [from, to]) => t.split(from).join(to), text);
+  return { ...llm, not_evaluated: llm.not_evaluated.map((x) => ({ ...x, reason: fix(x.reason) })) };
 }
 
 /**

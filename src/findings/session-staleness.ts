@@ -328,6 +328,7 @@ export async function detectSessionStaleness(ctx: FindingContext): Promise<Detec
       reason:
         `session ${n.session_id.slice(0, 8)}: ${n.names.length} ${n.kind}(s) in its startup set are not in the collected configuration (${n.names.slice(0, 6).join(', ')}${n.names.length > 6 ? `, +${n.names.length - 6} more` : ''}). ` +
         `Not reported: capabilities bundled with the runtime are not collected as files, so "removed from the configuration" and "shipped with the runtime" cannot be told apart from these facts.`,
+      listed_names: n.names.slice(0, 6),
     });
   }
   // 「設定にはあるがセッションに無い」は観測として残す

@@ -1,5 +1,5 @@
 /**
- * 診断した project とは別の project の名前が、--probe つきの bundle に残らないこと
+ * 診断した project とは別の project の名前と、セッションだけが持つスキル名が、--probe つきの bundle に残らないこと
  *
  * CLI を子プロセスで丸ごと動かす。別 project のセッション記録（claude-code / codex）と、
  * それに結びつくプロセス（`ps` の代役）を合成の home に置く。実物の環境は読まない。
@@ -34,7 +34,10 @@ for (const [label, args] of [
         const claude = (cwd: string, id: string, at: Date) =>
           put(
             join(home, '.claude', 'projects', slug(cwd), `${id}.jsonl`),
-            JSON.stringify({ type: 'attachment', sessionId: id, timestamp: at.toISOString(), version: '2.1.300', cwd, entrypoint: 'cli', isSidechain: false, attachment: { type: 'skill_listing', isInitial: true, names: [], content: '' } }) + '\n',
+            JSON.stringify({ type: 'attachment', sessionId: id, timestamp: at.toISOString(), version: '2.1.300', cwd, entrypoint: 'cli', isSidechain: false, attachment: { type: 'skill_listing', isInitial: true, names: ['acmecorp-deploy', 'zenith-billing'], content: '' } }) +
+              '\n' +
+              // 同じ文を 3 回入れた hook。名前に MCP の server 名と道具名を含む
+              (JSON.stringify({ type: 'attachment', sessionId: id, timestamp: at.toISOString(), attachment: { type: 'hook_additional_context', hookName: 'PostToolUse:mcp__acmecrm__find_invoice', hookEvent: 'PostToolUse', content: 'same text' } }) + '\n').repeat(3),
           );
         await claude(join(home, 'clients', 'northwind'), 'aaaa1111-0000-4000-8000-000000000001', started[0]!);
         await claude(project, 'bbbb2222-0000-4000-8000-000000000002', started[2]!);
@@ -68,6 +71,8 @@ for (const [label, args] of [
         assert.equal(mapped.length, args.length ? 2 : 1);
         for (const m of mapped) assert.match(m.cwd ?? '', /^<project-\d+>$/);
         if (args.length) assert.equal(new Set(mapped.map((m) => m.cwd)).size, 2, '別の project は別の id');
+        // セッションだけが持つスキル名と、hook の名前の中の MCP の名前。strict は置き換え、standard は名前を残す決まり（＝説明文に実際に出ている）
+        for (const name of ['acmecorp-deploy', 'zenith-billing', 'acmecrm', 'find_invoice']) assert.equal(text.includes(name), level === 'standard', name);
         for (const name of ['northwind', 'southridge']) assert.ok(!text.includes(name), name);
       } finally {
         await rm(root, { recursive: true, force: true });
