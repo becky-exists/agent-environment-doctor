@@ -179,21 +179,25 @@ async function makeResource(
 }
 
 /** rules/ の下の .md を全階層から集める。symlink は辿り、同じ実体は 1 回だけ（循環で止まらなくならないように）。
- * within（project の根の実体）を渡すと、その外へ出るディレクトリのリンクは辿らず、辿らなかったことを記録する。
+ * within（project の根の実体）を渡すと、その外へ出るリンクは（ファイルも rules/ 自体も）読まず、読まなかったことを記録する。
  * 公式も、外を指すリンクは利用者が承認するまで読まない（docs:memory.md#share-rules-across-projects-with-symlinks）
  */
 async function listRuleFiles(dir: string, what: string, within: string | null, visited = new Set<string>()): Promise<string[]> {
   const real = await realpath(dir).catch(() => dir);
   if (visited.has(real)) return [];
-  if (within !== null && visited.size > 0 && real !== within && !real.startsWith(within.endsWith(sep) ? within : within + sep)) {
+  const leaves = (p: string) => within !== null && p !== within && !p.startsWith(within.endsWith(sep) ? within : within + sep);
+  const skipOutside = (target: string) =>
     recordAccess({
-      target: dir,
+      target,
       collector: 'claude-code',
       what,
       status: 'not_applicable',
       reason: 'the link points outside the project; Claude Code loads it only after external imports are approved, so it was not followed',
       runtime: 'claude-code',
     });
+  // 存在しない rules/ は実体を解決できず dir のまま返る。外へのリンクとは区別する
+  if (leaves(real) && (await exists(dir))) {
+    skipOutside(dir);
     return [];
   }
   visited.add(real);
@@ -207,7 +211,10 @@ async function listRuleFiles(dir: string, what: string, within: string | null, v
       continue;
     }
     if (isDir) out.push(...(await listRuleFiles(full, what, within, visited)));
-    else if (entry.endsWith('.md')) out.push(full);
+    else if (entry.endsWith('.md')) {
+      if (leaves(await realpath(full).catch(() => full))) skipOutside(full);
+      else out.push(full);
+    }
   }
   return out;
 }

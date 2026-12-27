@@ -32,7 +32,7 @@ export const PHASE0_COVERAGE: Coverage = {
     "Codex-side skill/agent listing (rollouts don't record it). Conversely, Claude-side instruction bodies aren't available either",
     'Codex-side MCP connection status / API errors (there is currently no equivalent structural record obtainable from rollouts without reading conversation content; claude-code is observed via --probe, #69)',
     'Automatic discovery of shell config (.zshrc etc.), launchd plists, or cron. Launch scripts are only considered when passed via --launcher',
-    'claude-code: the contents of CLAUDE.md files in parent directories, managed settings delivered by MDM, the registry or a server, hooks declared inside managed settings, project rules directories linked from outside the project, plugin commands/, cross-checking against settings.json#outputStyle',
+    'claude-code: the contents of CLAUDE.md files in parent directories, managed settings delivered by MDM, the registry or a server, hooks declared inside managed settings, project rules linked from outside the project, plugin commands/, cross-checking against settings.json#outputStyle',
     'codex: AGENTS.override.md, hierarchical concatenation from the project root to cwd, project_doc_max_bytes, <project>/.codex/{agents,hooks.json,config.toml}, inline [hooks], plugin-bundled hooks, hook trust state, admin/system skill placement',
     'codex: collecting multiple CODEX_HOMEs in one run (one home per run), MCP enabled=false, semantic evaluation of the rules DSL',
     'Actual token measurement via tiktoken vs. the chars/4 estimate — the crude estimate is never used',

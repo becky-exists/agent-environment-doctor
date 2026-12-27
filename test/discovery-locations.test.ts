@@ -183,14 +183,15 @@ test('rules/: 空の階層・読めない階層の名前も strict の bundle �
   const root = await make({ 'home/.claude/rules/top.md': '# top\n', 'home/.claude/rules/lockedclient/x.md': '# x\n' });
   const rules = join(root, 'home', '.claude', 'rules');
   await mkdir(join(rules, 'emptyclient', 'innerclient'), { recursive: true });
+  await mkdir(join(rules, '.dottedclient'));
   if (process.platform !== 'win32') await chmod(join(rules, 'lockedclient'), 0o000);
   try {
     const s = await scan(root);
-    for (const n of ['emptyclient', 'innerclient', 'lockedclient']) assert.ok((s.access ?? []).some((a) => a.target.endsWith(n)), n);
+    for (const n of ['emptyclient', 'innerclient', 'lockedclient', 'dottedclient']) assert.ok((s.access ?? []).some((a) => a.target.endsWith(n)), n);
     const result = await runFindings(s, { readText });
     const llm = await buildLlmReport(s, result, { readText });
     const text = JSON.stringify(await buildBundle({ snapshot: s, result, llm, clusters: [], history: null, level: 'strict', readText }));
-    for (const n of ['emptyclient', 'innerclient', 'lockedclient']) assert.ok(!text.includes(n), n);
+    for (const n of ['emptyclient', 'innerclient', 'lockedclient', 'dottedclient']) assert.ok(!text.includes(n), n);
   } finally {
     await chmod(join(rules, 'lockedclient'), 0o755);
   }
@@ -201,9 +202,15 @@ test('rules/: project の外を指すリンクは辿らず、辿らなかった�
   await symlink(join(root, 'outside'), join(root, 'project', '.claude', 'rules', 'ext'));
   await symlink(join(root, 'project', 'shared'), join(root, 'project', '.claude', 'rules', 'int'));
   await symlink(join(root, 'outside'), join(root, 'home', '.claude', 'rules', 'ext'));
+  await symlink(join(root, 'outside', 'o.md'), join(root, 'project', '.claude', 'rules', 'file.md'));
   const s = await scan(root);
   assert.deepEqual(s.resources.filter((r) => r.kind === 'rule').map((r) => `${r.owner}:${r.name}`).sort(), ['project:a', 'project:int/in', 'user:b', 'user:ext/o']);
-  assert.equal((s.access ?? []).find((a) => a.target === join(root, 'project', '.claude', 'rules', 'ext'))?.status, 'not_applicable');
+  for (const n of ['ext', 'file.md']) assert.equal((s.access ?? []).find((a) => a.target === join(root, 'project', '.claude', 'rules', n))?.status, 'not_applicable', n);
+
+  // rules/ 自体が外を指す時も同じ
+  const whole = await make({ 'outside/o.md': '# o\n', 'project/.claude/settings.json': '{}' });
+  await symlink(join(whole, 'outside'), join(whole, 'project', '.claude', 'rules'));
+  assert.ok(!(await scan(whole)).resources.some((r) => r.kind === 'rule'));
 });
 
 test('rules/: 循環する symlink で止まらなくならない', { skip: process.platform === 'win32' ? 'symlink の作成に権限が要る' : false }, async () => {

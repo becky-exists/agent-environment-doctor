@@ -234,13 +234,13 @@ export async function buildBundle(inp: BuildBundleInput): Promise<DiagnosticBund
     if (identity) R.registerIdentity(r.kind, identity);
     R.registerIdentity(r.kind, r.name);
     // rules/ の下の階層は名前が `<dir>/<file>` になる。区切りが `\\` のパスでも残らないよう 1 段ずつ登録する
-    if (r.kind === 'rule') for (const seg of r.name.split('/')) R.registerIdentity(r.kind, seg);
+    if (r.kind === 'rule') for (const seg of r.name.split('/')) registerRuleSegment(R, seg);
   }
   // .md が 1 つも無い・読めなかった階層は resource に出ないが、見に行った記録（access）にはパスが残る
   const rulePaths = (s.access ?? []).filter((a) => a.what.startsWith('rule (')).map((a) => a.target);
   for (const root of rulePaths) {
     for (const p of rulePaths) {
-      if (p.startsWith(root) && p.length > root.length) for (const seg of p.slice(root.length).split(/[/\\]/)) R.registerIdentity('rule', seg);
+      if (p.startsWith(root) && p.length > root.length) for (const seg of p.slice(root.length).split(/[/\\]/)) registerRuleSegment(R, seg);
     }
   }
 
@@ -604,6 +604,15 @@ function result_protected(r: FindingsResult): Set<string> {
     protectedCache.set(r, hit);
   }
   return hit;
+}
+
+/**
+ * rules/ の下の階層は利用者が付けた名前なので、ドットで始まっていても登録する（置換は `.` の直後でも効く）。
+ * runtime の設定ディレクトリと同じ名前だけは、登録すると全部のパスが読めなくなるので外す。
+ */
+function registerRuleSegment(R: Redactor, seg: string): void {
+  if (/^\.(claude|codex|agents|git|github)$/.test(seg)) return;
+  R.registerIdentity('rule', seg.replace(/^\.+/, ''));
 }
 
 /** `.../<name>/SKILL.md` なら親ディレクトリ名、そうでなければ拡張子を除いたファイル名 */
