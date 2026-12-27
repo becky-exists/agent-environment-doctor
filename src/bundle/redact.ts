@@ -90,11 +90,30 @@ export function separatorVariants(p: string): string[] {
   return [...new Set([p, p.replace(/\//g, '\\'), p.replace(/\\/g, '/')])];
 }
 
+/**
+ * 診断対象ではない project の名前が、置換をすり抜けた時に残る形。自己検査の針にする。
+ *
+ * 末尾のフォルダ名だけを針にすると、`web` のようなありふれた名前が無関係な所に当たって書き出しが止まる。
+ * だから「home の下の道のり全体」と「slug から符号化済みの home を除いた残り」で見る。
+ */
+export function otherProjectNeedles(home: string, roots: string[], slugs: string[]): string[] {
+  const out = new Set<string>();
+  for (const r of roots) {
+    const folded = foldedHomeForms(r, home);
+    for (const v of folded.length ? folded : separatorVariants(r)) out.add(v);
+  }
+  // username が先に置き換わると `-Users-<user>-<実名>` の形で残る
+  for (const s of slugs) {
+    for (const h of projectSlugCandidates(home)) if (s.toLowerCase().startsWith(`${h.toLowerCase()}-`)) out.add(`<user>${s.slice(h.length)}`);
+  }
+  return [...out];
+}
+
 export interface RedactorOptions {
   home: string;
   /** 現在の project の絶対パス */
   project?: string | null;
-  /** 追加で匿名化したい project 根（他 project の memory slug 等はここに来なくてよい） */
+  /** 診断対象ではない project の根（--probe で見えたセッションの cwd 等） */
   extraProjects?: string[];
   /** `~/.claude/projects/` に実在した slug（列挙結果）。project 根と同じ id へ寄せる */
   projectSlugs?: string[];

@@ -101,6 +101,8 @@ node dist/cli.js bundle --out ~/Desktop/bundle.json --probe --symptom "feels hea
 
 One file, written locally, never sent over the network — the person hands it over themselves. Known secret shapes (11 kinds), home path, username, and (by default) resource name are anonymized; the finished output is re-scanned for leftovers and **the file is never written if that self-check fails**. This is the only one of the four report-shaped commands (`snapshot`, `ui`, `report --llm`, `bundle`) that's meant to leave your machine — the other three keep real paths and names by default. Full redaction spec, the `--redact strict` vs `--redact standard` distinction, and the privacy self-check design: [bundle-v0.1.md](./docs/bundle-v0.1.md).
 
+Known limitation: resource and folder names of one or two characters are not anonymized, even at `--redact strict`, because replacing such short strings would corrupt unrelated text.
+
 ### What it doesn't do (non-coverage)
 
 **No Finding is ever produced from something not listed as collected.** The Doctor does not pretend to diagnose areas outside its declared scope. The short version, verified against `src/coverage.ts` at build time:

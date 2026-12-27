@@ -5,7 +5,9 @@
 - Fixed a false `ERROR`: references to a plugin's `workflows/*.js` (`<plugin>:<name>`) now resolve instead of being reported as missing.
 - Claude Code's documented locations are now read: `.claude/CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` (marked as loaded only when Claude Code would read it), nested `rules/`, the system managed-settings directory, and hooks in project settings. Rule descriptions for subagents and `$CODEX_HOME/skills` match the current official sources.
 - Scanning with the home directory as the project no longer stops with a `duplicate binding_id` error, and nested rule directory names are anonymized in strict bundles.
-- Fixed a privacy defect in `bundle`: for a hook command written as `NAME=value command`, the value was carried into the bundle at both redaction levels and the self-check did not notice. It is now dropped. If you shared a bundle and have such a hook, treat that value as exposed. In strict bundles, directory names on the way to a symlink target under home are anonymized too.
+- In strict bundles, the names a symlink target under home passes through are anonymized too.
+
+Two privacy defects in `bundle` are fixed. Both are present in every release from 1.0.0 to 1.1.1, at `--redact strict` as well as `standard`, and in both cases the self-check reported `passed`. (1) If a hook in `~/.claude/settings.json` or `$CODEX_HOME/hooks.json` was written as `NAME=value command`, and the same command was registered on more than one event (or, with `--probe`, was reported for injecting the same text repeatedly), **the value itself** (a token, for example) was left in the file. If you shared such a bundle, treat that value as exposed and replace it. (2) If the bundle was made with `--probe` while a session of a project other than the diagnosed one was running, that project's folder path was left as `$HOME/<path>/<real name>`. Codex sessions from any project are read with plain `--probe`; Claude Code sessions from other projects are read with `--all-projects`, or when the current project could not be matched to a session directory. The self-check now looks for both forms.
 
 ## 1.1.1
 

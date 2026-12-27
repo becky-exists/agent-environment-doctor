@@ -214,15 +214,17 @@ test('rules/: project の外を指すリンクは辿らず、辿らなかった�
 });
 
 test('bundle: hook の先頭の代入の値と、symlink の先の名前を残さない', { skip: process.platform === 'win32' ? 'symlink の作成に権限が要る' : false }, async () => {
-  const values = ['plainvalue-one', 'plain value two', 'plainvalue-three'];
-  const commands = [`ACME_TOKEN=${values[0]} ./notify.sh`, `A=1 MY_SECRET="${values[1]}" ./notify.sh --quiet`, `(DB_PASS=${values[2]} ./notify.sh)`];
+  const values = ['plainvalue-one', 'plain value two', 'plainvalue-three', 'plainvalue-four'];
+  const commands = [`ACME_TOKEN=${values[0]} ./notify.sh`, `A=1 MY_SECRET="${values[1]}" ./notify.sh --quiet`, `(DB_PASS=${values[2]} ./notify.sh)`, `API_TOKEN=$(echo ${values[3]}) ./notify.sh`];
   const group = commands.map((command) => ({ hooks: [{ type: 'command', command }] }));
   const root = await make({
     'project/.claude/settings.local.json': JSON.stringify({ hooks: { Stop: group, SubagentStop: group } }),
     'home/clients/northwind/rules/r.md': '# r\n',
+    'home/notes/southridge-plan.md': '# p\n',
     'home/.claude/rules/a.md': '# a\n',
   });
   await symlink(join(root, 'home', 'clients', 'northwind', 'rules'), join(root, 'home', '.claude', 'rules', 'linked'));
+  await symlink(join(root, 'home', 'notes', 'southridge-plan.md'), join(root, 'home', '.claude', 'rules', 'plan.md'));
   // macOS の tmpdir は /private への symlink なので、home の手前に段が付く形もここで通る
   const s = await scan(root);
   assert.ok(s.resources.some((r) => r.real_path?.includes('northwind')));
@@ -233,7 +235,7 @@ test('bundle: hook の先頭の代入の値と、symlink の先の名前を残�
     const text = JSON.stringify(bundle);
     for (const v of values) assert.ok(!text.includes(v), `${level}: ${v}`);
     assert.deepEqual(bundle.redaction.self_check.leaks, [], level);
-    if (level === 'strict') assert.ok(!text.includes('northwind'));
+    if (level === 'strict') for (const n of ['northwind', 'southridge']) assert.ok(!text.includes(n), n);
   }
   // 自己検査の側も、値が出ていれば独立に気づく
   assert.ok((await scanForResourceBodyLeaks(`x ${values[0]} x`, s, readText)).some((l) => l.kind === 'canary:hook_command_secret'));

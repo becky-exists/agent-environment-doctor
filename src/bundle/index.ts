@@ -25,7 +25,7 @@ import type { HistoryResult } from '../history/events.js';
 import type { UiCluster } from '../ui/summary.js';
 import { memorySlugOf } from '../ir/slug.js';
 import { extractReferences } from '../adapters/claude-code/references.js';
-import { Redactor, scanForLeaks, type Leak, type RedactionLevel, type RedactionSummary } from './redact.js';
+import { otherProjectNeedles, Redactor, scanForLeaks, type Leak, type RedactionLevel, type RedactionSummary } from './redact.js';
 
 export const BUNDLE_FORMAT = 'agent-doctor-diagnostic-bundle/0.1';
 
@@ -219,8 +219,15 @@ const HANDOFF_CONTRACT = [
 export async function buildBundle(inp: BuildBundleInput): Promise<DiagnosticBundle> {
   const s = inp.snapshot;
   const level = inp.level ?? 'strict';
-  const slugs = [...new Set(s.resources.map((r) => memorySlugOf(r.path)).filter((x): x is string => x !== null))];
-  const R = new Redactor({ home: s.env.home, project: s.env.project, projectSlugs: slugs, level });
+  const others = otherProjectRoots(s);
+  const slugs = [
+    ...new Set([
+      ...s.resources.map((r) => memorySlugOf(r.path)),
+      // memory を持たない project の slug は、セッション記録と「見に行った記録」のパスにだけ出る
+      ...[...s.sessions.map((x) => x.record_path), ...(s.access ?? []).map((a) => a.target)].map(projectsDirSlugOf),
+    ].filter((x): x is string => x !== null)),
+  ];
+  const R = new Redactor({ home: s.env.home, project: s.env.project, extraProjects: others, projectSlugs: slugs, level });
 
   // 資源の識別セグメント（skill のディレクトリ名など）を先に登録する。
   // 登録しないと structure の名前だけ匿名化され、パスの中に生の名前が残る
@@ -239,6 +246,8 @@ export async function buildBundle(inp: BuildBundleInput): Promise<DiagnosticBund
     // home 自体が symlink の先にあると、実体は `/private` + home のように手前に段が付く
     const at = r.real_path?.indexOf(s.env.home) ?? -1;
     if (at >= 0) for (const seg of r.real_path!.slice(at + s.env.home.length).split(/[/\\]/).slice(0, -1)) registerPathSegment(R, 'link_target', seg);
+    const linked = r.real_path ? identitySegment(r.real_path) : null;
+    if (linked) registerPathSegment(R, 'link_target', linked);
   }
   // .md が 1 つも無い・読めなかった階層は resource に出ないが、見に行った記録（access）にはパスが残る
   const rulePaths = (s.access ?? []).filter((a) => a.what.startsWith('rule (')).map((a) => a.target);
@@ -411,7 +420,7 @@ export async function buildBundle(inp: BuildBundleInput): Promise<DiagnosticBund
   // 自分で確かめる。「たぶん入っていない」で済ませない
   const serialised = JSON.stringify(redacted);
   // #91: rules[] が約束している project 根と slug も針にする（約束を自分で確かめる）
-  const leaks = scanForLeaks(redacted, { home: s.env.home, projects: [s.env.project, ...slugs].filter((x): x is string => !!x) });
+  const leaks = scanForLeaks(redacted, { home: s.env.home, projects: [s.env.project, ...slugs].filter((x): x is string => !!x), extra: otherProjectNeedles(s.env.home, others, slugs) });
   // strict では「登録した名前が 1 つも生で残っていない」ことまで確かめる
   for (const sample of R.sweep(serialised)) leaks.push({ kind: 'resource_name', where: '$ (serialised)', sample });
   // #73: 個別の field 名当てに頼らない最後の網。①危険な形の key/value がそのまま残っていないか
@@ -478,7 +487,7 @@ export async function scanForResourceBodyLeaks(serialised: string, s: Snapshot, 
           const value = m[2] ?? m[3] ?? '';
           if (value.length >= 8 && serialised.includes(value)) out.push({ kind: 'canary:hook_command_secret', where: r.path, sample: '(value not shown)' });
         }
-        const tail = cmd.trim().replace(LEADING_ASSIGNMENTS, '').split(/\s+/).slice(1).join(' ');
+        const tail = hasOpaqueAssignment(cmd) ? cmd.slice(cmd.indexOf('=') + 1).trim() : cmd.trim().replace(LEADING_ASSIGNMENTS, '').split(/\s+/).slice(1).join(' ');
         if (tail.length >= 8 && serialised.includes(tail)) out.push({ kind: 'canary:hook_command_args', where: r.path, sample: clipLocal(tail) });
       }
       continue;
@@ -623,6 +632,30 @@ function registerPathSegment(R: Redactor, kind: string, seg: string): void {
   R.registerIdentity(kind, seg.replace(/^\.+/, ''));
 }
 
+/**
+ * 診断対象ではない project の作業場所。--probe はほかの project のセッションも読む
+ * （codex の記録は project で絞れず、claude-code も --all-projects や slug の突合失敗で広がる）。
+ * home とその上の階層は project ではないので外す。登録すると `$HOME` まで `<project-N>` になる。
+ */
+function otherProjectRoots(s: Snapshot): string[] {
+  const trim = (p: string) => p.replace(/[/\\]+$/, '');
+  const under = (p: string, root: string) => p === root || p.startsWith(`${root}/`) || p.startsWith(`${root}\\`);
+  const home = trim(s.env.home);
+  const out = new Set<string>();
+  for (const cwd of [...s.sessions.map((x) => x.cwd), ...(s.process_session_map?.entries ?? []).map((m) => m.cwd)]) {
+    const p = trim(cwd ?? '');
+    if (p.split(/[/\\]/).filter(Boolean).length < 2 || under(home, p)) continue;
+    if (s.env.project && under(p, trim(s.env.project))) continue;
+    out.add(p);
+  }
+  return [...out];
+}
+
+/** `.../projects/<slug>` と、その下のパスから slug を取り出す */
+function projectsDirSlugOf(path: string): string | null {
+  return /[/\\]\.claude[/\\]projects[/\\]([^/\\]+)/.exec(path)?.[1] ?? null;
+}
+
 /** `.../<name>/SKILL.md` なら親ディレクトリ名、そうでなければ拡張子を除いたファイル名 */
 function identitySegment(path: string): string | null {
   const clean = path.split('#')[0]!;
@@ -757,12 +790,15 @@ function stripLines(v: unknown): void {
 }
 
 const LEADING_ASSIGNMENTS = /^(?:[A-Za-z_]\w*=(?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s"'\\])*(?:\s+|$))+/;
+/** 値の中に `$(…)` などがあると、どこまでが値かを正規表現では決められない。その時は実行ファイル名も出さない */
+const hasOpaqueAssignment = (cmd: string): boolean => /^\W*[A-Za-z_]\w*=/.test(cmd) && /[$<>]\(|\$\{|`/.test(cmd);
 /** 秘密らしい名前への代入。値は 2 番目（引用符の中）か 3 番目 */
 const SECRET_ASSIGNMENT = /[A-Za-z_]*(?:key|token|secret|pass|pwd|auth|cred)\w*=(?:(["'])(.*?)\1|([^\s"';)]+))/gi;
 
 /** コマンド行を「形」だけにする。実行ファイルの位置と引数の個数まで */
 function shellShape(cmd: string): string {
   // 先頭の `NAME=値` は実行ファイルではない。値は秘密のことがあるので落とす（引用符つきの空白も値の一部として読む）
+  if (hasOpaqueAssignment(cmd)) return '(assignments-not-carried)';
   const parts = cmd.trim().replace(LEADING_ASSIGNMENTS, '').split(/\s+/);
   // `(NAME=値` のように頭にくっついた形でも、`=` から後ろは出さない
   const head = (parts[0] ?? '').replace(/=.*$/s, '=(value not carried)');
