@@ -166,7 +166,7 @@ for (const name of FIXTURE_NAMES) {
       ['report --llm --probe', ['report', '--llm', '--probe', '--live-window', '5256000']],
       // UI のデータ構築（人間向け要約層を含む）も患者を触らない
       ['ui --print --probe', ['ui', '--print', '--probe', '--live-window', '5256000']],
-      // bundle は患者の外にだけ書く。患者を触ったら FAIL
+      // bundle は停止中。何も書かずに終わる
       ['bundle --out', ['bundle', '--out', join(w.out, 'bundle.json'), '--symptom', 'read-only test']],
     ];
     for (const [label, args] of runs) {

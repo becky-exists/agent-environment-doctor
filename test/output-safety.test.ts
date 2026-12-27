@@ -56,7 +56,7 @@ async function fileSignature(p: string): Promise<{ content: string; mtimeMs: num
   return { content, mtimeMs: st.mtimeMs };
 }
 
-for (const cmd of ['snapshot', 'bundle'] as const) {
+for (const cmd of ['snapshot'] as const) {
   test(`${cmd} --out: 患者の既存ファイル（settings.json）へ直接書こうとすると非0で拒否され、中身/mtimeが変わらない`, async () => {
     const { home, cwd } = await setup();
     const target = join(home, '.claude', 'settings.json');

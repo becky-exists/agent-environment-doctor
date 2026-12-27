@@ -1,5 +1,7 @@
 # Portable Diagnostic Bundle v0.1（2026-09-08）
 
+> **Withdrawn as of 1.1.2.** The `bundle` command no longer produces a file, because safe anonymization cannot be guaranteed. See RELEASE_NOTES.md. What follows is kept as a record of the design.
+
 他人の Claude Code / Codex 環境を、**壊さず・漏らさず・OS 差で嘘をつかずに**採取して渡すための 1 ファイル。
 
 ```

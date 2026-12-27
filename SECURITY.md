@@ -13,6 +13,8 @@ This opens a private, maintainer-only report — it is never public by default, 
 
 ## Handling reports responsibly
 
+> `bundle` is withdrawn as of 1.1.2 and no longer writes a file. The text below about bundles applies to files made with 1.0.0–1.1.1; treat those as containing real names, and possibly a secret value (see RELEASE_NOTES.md).
+
 If you're reporting an issue found via this tool's own output (a `bundle`, a raw `report --llm`, or a `snapshot`):
 
 - **Never attach a raw bundle, raw report, or raw snapshot file to a public Issue, PR, or any other public forum.** `bundle --out` is redaction-checked and self-verified before being written, but it is still built from a real environment and is not a substitute for judgment — treat it as sensitive until you've reviewed it yourself. `report --llm` (default redaction only replaces the home path) and `snapshot` (no redaction at all) are **not** meant to leave the machine they were generated on; see the README section "`report`, `snapshot`, and `ui` are not the same thing as the shareable `bundle`" for exactly what each one does and does not redact.
@@ -20,6 +22,8 @@ If you're reporting an issue found via this tool's own output (a `bundle`, a raw
 - If you find that a bundle produced by `bundle --out` still contains something that should have been redacted (a home path, a username, a secret shape, a raw resource name under `--redact strict`), that is itself a security bug in this tool — please report it privately using the channel above once available, rather than posting the leaking content publicly to illustrate it.
 
 ## What the self-check does and does not guarantee
+
+> Applies to bundles made with 1.0.0–1.1.1. The self-check missed several kinds of leftovers, which is why `bundle` was withdrawn.
 
 `bundle --out` runs a self-check after building its output: it re-scans the finished JSON for home paths, usernames, and the shapes of 11 known secret kinds (Anthropic/OpenAI-style API keys, GitHub tokens, Slack tokens, AWS/Google keys, Bearer tokens, PEM private key blocks, JWTs, generic `key: value`-style assigned secrets, and credentials embedded in URLs), and refuses to write the file if it finds any of them.
 

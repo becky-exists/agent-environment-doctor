@@ -93,15 +93,11 @@ None of these say what to do about it — that's for `report --llm`'s `human_dec
 | `ui [--port 7333]` | A human's microscope | Overview (plain-language symptom summary, clustered by root cause) → Structure → Evidence. `127.0.0.1` only, never a Health Score |
 | `report --llm [--format md]` | The LLM doing the fixing | Findings + expanded evidence + confidence + unknowns + "what the Doctor did not conclude" |
 
-### `bundle` — handing your environment to someone else
+### `bundle` — withdrawn as of 1.1.2
 
-```bash
-node dist/cli.js bundle --out ~/Desktop/bundle.json --probe --symptom "feels heavy lately"
-```
+`bundle` built a single anonymized file to hand to someone else. Several ways for real names, and in one case a secret value, to survive its anonymization were found in 1.0.0–1.1.1. Not all of them are fixed, so the command now only prints the reason and exits without collecting or writing anything. If you shared a bundle made with an earlier version, see [RELEASE_NOTES.md](./RELEASE_NOTES.md).
 
-One file, written locally, never sent over the network — the person hands it over themselves. Known secret shapes (11 kinds), home path, username, and (by default) resource name are anonymized; the finished output is re-scanned for leftovers and **the file is never written if that self-check fails**. This is the only one of the four report-shaped commands (`snapshot`, `ui`, `report --llm`, `bundle`) that's meant to leave your machine — the other three keep real paths and names by default. Full redaction spec, the `--redact strict` vs `--redact standard` distinction, and the privacy self-check design: [bundle-v0.1.md](./docs/bundle-v0.1.md).
-
-Known limitation: resource and folder names of one or two characters are not anonymized, even at `--redact strict`, because replacing such short strings would corrupt unrelated text.
+There is currently no output of this tool that is meant to leave your machine: `snapshot`, `ui` and `report --llm` keep real paths and names.
 
 ### What it doesn't do (non-coverage)
 
@@ -122,7 +118,7 @@ The full collected/not-collected declaration (this is the actual contract the co
 |---|---|
 | **Coverage & Evidence** | [Full coverage declaration](./docs/coverage.md) — the line-for-line collected/not-collected contract, cross-checked against `src/coverage.ts` by a test. [Evidence discipline](./docs/evidence-discipline.md) — why an empty `evidence_refs` is never allowed, how "looked but found nothing" is kept as an `absence`, the 7-status honesty table for failed reads. [Binding identity](./docs/codex-review-result-phase0.md) — the `(runtime, resource_id, resource_path, mechanism, source_ref)` tuple and why the same file loaded two ways counts as two Bindings (independent Codex review, 2026-09-07) |
 | **Findings & Failure Patterns** | [14 real symptoms](./docs/failure-patterns-v0.1.md) this was generalized from, one fixture per symptom with measured examples. [The report format for the fixing LLM](./docs/llm-report-format-v0.1.md) — field-by-field spec of `report --llm` |
-| **Bundle & Privacy** | [Redaction spec](./docs/bundle-v0.1.md) — the 11 secret kinds stripped, `strict` vs `standard`, the privacy self-check that refuses to write on any leftover, and why `report --llm` / `snapshot` / `ui` are not the same as a shareable `bundle` |
+| **Bundle & Privacy** | [Redaction spec](./docs/bundle-v0.1.md) — design record of the withdrawn `bundle` command, and why `report --llm` / `snapshot` / `ui` are not shareable files |
 | **Platform notes & History** | [OS differences](./docs/os-differences.md) — why slug-encoding is enumeration-first and never reconstructs a path, the Windows case-folding uncertainty. [History](./docs/history.md) — how `history` derives "increased / disappeared / drift began or resolved / session went stale" from a series of snapshots, and what "protected" means. [`--probe` and session staleness](./docs/session-staleness-2026-09-07.md) — 5 false positives squashed during implementation |
 | **Design rationale & Setup** | [Design review](./docs/design-review-v0.1.md) — the 4-axis model, why drift/scope-mismatch/hook-amplification are Findings and not axes, the UI Overview clustering rules, and the project's origin. [Troubleshooting / known limitations](./docs/troubleshooting.md) — version-banner drift, the `live` heuristic's exact matching rule, `test/packaging.test.ts`'s git-worktree skip, CI gates and their documented skips. [IR schema and discovery rules](./docs/phase0-implementation-handoff.md) — implementation handoff doc. [End-to-end dogfood](./docs/demo/README.md) — screens and measured values on a real environment. [Fixture format](./fixtures/README.md) — one fixture per symptom, how expected values are written |
 

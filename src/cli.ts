@@ -34,7 +34,6 @@ import { formatCoverage } from './coverage.js';
 import { runFindings } from './findings/index.js';
 import { formatReport } from './report.js';
 import { buildLlmReport, formatLlmReportMarkdown } from './llm-report.js';
-import { buildBundle } from './bundle/index.js';
 import { readFile } from 'node:fs/promises';
 import { writeExclusive, OutputAlreadyExistsError } from './safe-write.js';
 import type { Report, Snapshot } from './ir/types.js';
@@ -304,84 +303,13 @@ async function main(): Promise<void> {
     }
 
     case 'bundle': {
-      // 他人の環境を安全に持ち出す 1 ファイル。**ローカルで redact してから書く。送信はしない**
-      const out = String(flags.get('out') ?? `./agent-doctor-bundle-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
-      const levelFlag = String(flags.get('redact') ?? 'strict');
-      if (levelFlag !== 'strict' && levelFlag !== 'standard') {
-        console.error('--redact must be strict or standard');
-        process.exitCode = 2;
-        return;
-      }
-      const symptomFlag = flags.get('symptom');
-      const readText = async (p: string) => {
-        try {
-          return await readFile(p, 'utf8');
-        } catch {
-          return null;
-        }
-      };
-      const { snapshot: base } = await collect(ADAPTERS, ctx);
-      const snapshot = await withProbe(base, ctx, flags);
-      const dl = Number(flags.get('diff-lines'));
-      const result = await runFindings(snapshot, {
-        readText,
-        argvTails: LAST_ARGV_TAILS,
-        capabilityDescriptions: LAST_CAP_DESCS,
-        hookFirings: LAST_HOOK_FIRINGS,
-        ...(Number.isFinite(dl) && dl > 0 ? { diffLines: dl } : {}),
-      });
-      const llm = await buildLlmReport(snapshot, result, { readText });
-      const ui = await buildUiData({
-        snapshot,
-        result,
-        history: buildHistory(await loadSeries(String(flags.get('dir') ?? './snapshots'))),
-        readText,
-        llmFindings: llm.findings,
-        clusters: llm.clusters.map((c) => ({ id: c.id, title: c.title, shared_question: c.shared_question, members: c.members })),
-      });
-      const bundle = await buildBundle({
-        snapshot,
-        result,
-        llm,
-        clusters: ui.overview.clusters,
-        history: buildHistory(await loadSeries(String(flags.get('dir') ?? './snapshots'))),
-        symptom: typeof symptomFlag === 'string' ? symptomFlag : null,
-        level: levelFlag,
-        readText,
-      });
-
-      if (!bundle.redaction.self_check.passed) {
-        // 自己検査に落ちたものは書かない。**「たぶん入っていない」で出さない**
-        console.error(`self-check found ${bundle.redaction.self_check.leaks_found} leak(s) — write aborted:`);
-        for (const l of bundle.redaction.self_check.leaks.slice(0, 10)) console.error(`  ${l.kind}  at ${l.where}\n    ${l.sample}`);
-        console.error('\nThis is a Doctor bug. File an issue and do not hand over this bundle.');
-        process.exitCode = 1;
-        return;
-      }
-
-      try {
-        await saveJson(out, bundle);
-      } catch (e) {
-        if (e instanceof OutputAlreadyExistsError) {
-          console.error(e.message);
-          process.exitCode = 1;
-          return;
-        }
-        throw e;
-      }
-      const cluster = bundle.clusters.length;
-      const unobs = bundle.observation_status.could_not_observe.length;
-      console.log(`saved: ${out}`);
-      console.log('');
-      console.log(`  ${cluster} area(s) need attention / ${bundle.llm_report.findings.length} finding(s)`);
-      console.log(`  observation: ${bundle.observation_status.summary.observed} observed, ${unobs} could not be observed (never reported as 0)`);
-      console.log(`  redaction: level=${bundle.redaction.level}, projects=${bundle.redaction.projects_anonymised}, paths=${bundle.redaction.paths_anonymised}, names=${bundle.redaction.names_anonymised}, secrets removed=${bundle.redaction.secrets_removed.reduce((a, b) => a + b.count, 0)}`);
-      console.log(`  self check: passed (no home path, no username, no known secret shape left)`);
-      console.log('');
-      console.log('  READ ONLY. Nothing was written to the examined environment and nothing was sent anywhere.');
-      console.log('  No file contents — only hashes, byte counts, line counts, diff sizes, kinds, mechanisms, timestamps.');
-      console.log('  Open it yourself before handing it over. It is just JSON.');
-      break;
+      // 1.1.2 で停止。匿名化の漏れが続けて見つかり、「安全に渡せる」と言い切れない。何も集めず、何も書かない。
+      // 組み立ての部品（src/bundle/）は残してある。戻す時は漏れの試験をそろえてから
+      console.error('bundle is withdrawn as of 1.1.2: it cannot be said with confidence that its output is safely anonymized.');
+      console.error('Nothing was collected and nothing was written.');
+      console.error('If you shared a bundle made with 1.0.0-1.1.1, see RELEASE_NOTES.md (1.1.2) for what it may contain.');
+      process.exitCode = 1;
+      return;
     }
 
     case 'ui': {
@@ -543,8 +471,7 @@ async function main(): Promise<void> {
   scan    [--json]              collect and diagnose (UNREACHABLE_REFERENCE / CROSS_RUNTIME_DRIFT / SCOPE_MISMATCH)
   ui      [--port 7333]         view the structure on localhost (READ ONLY, 127.0.0.1 only). Drill down Overview → detail → Evidence. Can be combined with --probe
                                 --print emits the same data once without starting a server
-  bundle  --out <file>          build a single-file diagnostic bundle to hand to someone else (redacted locally, never sent anywhere)
-                                --symptom "..." to attach a complaint / --redact standard to keep resource names (default strict)
+  bundle                        withdrawn as of 1.1.2 (safe anonymization cannot be guaranteed); prints the reason and exits
   history [--dir <snapshots>]   derive "what appeared / disappeared / drifted / went stale" from a series of snapshots
   report --llm [--format md]    report for the fixing LLM (Emma / Claude / Codex). --finding F-001 for a single finding, --no-redact to keep HOME raw
                                 --diff-lines <n> caps the drift diff excerpt (default 80)

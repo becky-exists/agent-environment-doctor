@@ -4,10 +4,16 @@
 
 - Fixed a false `ERROR`: references to a plugin's `workflows/*.js` (`<plugin>:<name>`) now resolve instead of being reported as missing.
 - Claude Code's documented locations are now read: `.claude/CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` (marked as loaded only when Claude Code would read it), nested `rules/`, the system managed-settings directory, and hooks in project settings. Rule descriptions for subagents and `$CODEX_HOME/skills` match the current official sources.
-- Scanning with the home directory as the project no longer stops with a `duplicate binding_id` error, and nested rule directory names are anonymized in strict bundles.
-- In strict bundles, the names a symlink target under home passes through are anonymized too.
+- Scanning with the home directory as the project no longer stops with a `duplicate binding_id` error.
+- **`bundle` is withdrawn.** The command remains, but only prints the reason and exits with status 1. It collects and writes nothing.
 
-Three privacy defects in `bundle` are fixed. All are present in every release from 1.0.0 to 1.1.1, and the self-check could report `passed` in each case. The first two affect `--redact strict` as well as `standard`. (1) If a hook in `~/.claude/settings.json` or `$CODEX_HOME/hooks.json` was written as `NAME=value command`, and the same command was registered on more than one event (or, with `--probe`, was reported for injecting the same text repeatedly), **the value itself** (a token, for example) was left in the file. If you shared such a bundle, treat that value as exposed and replace it. (2) If the bundle was made with `--probe` while a session of a project other than the diagnosed one was running, that project's folder path was left as `$HOME/<path>/<real name>`. Codex sessions from any project are read with plain `--probe`; Claude Code sessions from other projects are read with `--all-projects`, or when the current project could not be matched to a session directory. (3) With `--probe`, `strict` bundles listed up to six skill or agent names per running session, unreplaced, when those names were not in the collected configuration, and kept MCP server and tool names inside hook names such as `PostToolUse:mcp__<server>__<tool>`. (`standard` keeps resource names by design.) The self-check now looks for all three forms.
+Why: `bundle` was meant to produce a file that is safe to hand to someone else, and that cannot be said with confidence. The following could remain in bundles made with **any release from 1.0.0 to 1.1.1**, while the self-check reported `passed`:
+
+- **A secret value** (at both redaction levels): if a hook in `~/.claude/settings.json` or `$CODEX_HOME/hooks.json` was written as `NAME=value command`, and the same command was registered on more than one event (or, with `--probe`, was reported for injecting the same text repeatedly). If you shared such a bundle, treat that value as exposed and replace it.
+- **The folder path of another project** (at both levels), as `$HOME/<path>/<real name>`: if the bundle was made with `--probe` while a session of a project other than the diagnosed one was running. Codex sessions from any project are read with plain `--probe`; Claude Code sessions from other projects are read with `--all-projects`, or when the current project could not be matched to a session directory.
+- **Skill, agent, MCP server and MCP tool names** at `--redact strict`: with `--probe`, up to six names per running session that were not in the collected configuration, and the names inside hook names such as `PostToolUse:mcp__<server>__<tool>`. (`standard` kept resource names by design.)
+
+This list is what was found, not a guarantee that nothing else remained. If you still have a bundle, do not share it.
 
 ## 1.1.1
 
